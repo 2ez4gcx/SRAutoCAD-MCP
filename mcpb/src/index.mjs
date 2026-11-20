@@ -4755,7 +4755,8 @@ bridgeTool('swarm_rebuild',
   'with its layer, block and styles, so the result is the source drawing. The source file is only read. Call new_drawing first ' +
   '(an empty drawing is required unless allow_existing=true). Returns at once: the run goes on in AutoCAD on a timer for about ' +
   '`seconds`; follow it with swarm_status, swarm_stop finishes at once. Tools that change the drawing are refused while it runs. ' +
-  'A model with many sheets far apart looks tiny: pass window (a region of the source model) to rebuild one area. It is an ' +
+  'A model with many sheets far apart looks tiny: pass window (a region of the source model) to rebuild one area. Each copied ' +
+  'object is its own Undo step (undo does not remove the whole rebuild): to start over, call new_drawing. It is an ' +
   'animation of a finished drawing, not AI drawing it: describe it so.',
   {
     path: Str.describe('Source drawing (.dwg), absolute path; read only'),

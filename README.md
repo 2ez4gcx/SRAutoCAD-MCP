@@ -19,6 +19,8 @@ SRAutoCAD MCP is AutoCAD MCP 1.4.0 with **SwarmRebuild** built into its bridge: 
 - `swarm_rebuild` (`path`, `seconds`, `agents`, `window`, `sound`, `allow_existing`): grids first, then the main work, then dimensions and text typed letter by letter. Blocks, dimensions, tables, multileaders and MText are drawn stroke by stroke; hatches are outlined, then filled. Each finished object is copied for real with its layer, block and styles, so the result is the source drawing; the source file is only read. `window` rebuilds one region of a large model (a model with many sheets far apart looks tiny otherwise).
 - `swarm_status` shows the progress, `swarm_stop` finishes at once (the rest of the drawing is added). While a run goes on, the tools that change the drawing are refused.
 - Typed in AutoCAD: `SRSWARM` (asks for the file, the seconds, the number of cursors and the sound) and `SRSWARMSTOP`.
+- Each copied object is its own Undo step, so Undo does not remove the whole rebuild: to start over, use a new drawing (or close it without saving).
+- Only the tools of SRAutoCAD MCP wait for a run. Edits made meanwhile through AutoCAD MCP (the original extension) or by hand in AutoCAD are not blocked: they are kept and the run goes on.
 - It is an animation of a finished drawing, not AI drawing it.
 
 It installs beside AutoCAD MCP without clashing:

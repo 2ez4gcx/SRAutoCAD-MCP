@@ -23,6 +23,8 @@ SRAutoCAD MCP là AutoCAD MCP 1.4.0 có thêm **SwarmRebuild** ngay trong bridge
 - `swarm_rebuild` (`path`, `seconds`, `agents`, `window`, `sound`, `allow_existing`): trục trước, rồi phần chính, cuối cùng là kích thước và chữ gõ từng ký tự. Block, kích thước, bảng, multileader và MText được vẽ từng nét; hatch được đi viền rồi mới tô. Mỗi đối tượng vẽ xong được chép thật sang kèm layer, block và style, nên kết quả chính là bản vẽ nguồn; file nguồn chỉ được đọc. `window` dựng một vùng của model lớn (model có nhiều tờ rải xa nhau sẽ trông rất nhỏ).
 - `swarm_status` xem tiến độ, `swarm_stop` kết thúc ngay (phần còn lại được thêm đủ). Trong lúc đang dựng, các tool sửa bản vẽ bị từ chối.
 - Gõ trong AutoCAD: `SRSWARM` (hỏi file, số giây, số con trỏ và âm thanh) và `SRSWARMSTOP`.
+- Mỗi đối tượng chép sang là một bước Undo riêng, nên Undo không gỡ được cả lượt dựng: muốn làm lại thì dùng bản vẽ mới (hoặc đóng bản vẽ không lưu).
+- Chỉ các tool của SRAutoCAD MCP chờ lượt dựng xong. Sửa trong lúc đó bằng AutoCAD MCP (bản gốc) hoặc sửa tay trong AutoCAD thì không bị chặn: thay đổi được giữ lại và lượt dựng vẫn chạy tiếp.
 - Đây là hoạt hình dựng lại một bản vẽ đã có, không phải AI đang vẽ.
 
 Cài song song với AutoCAD MCP mà không đụng nhau:
