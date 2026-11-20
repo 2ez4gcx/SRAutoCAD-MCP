@@ -1,7 +1,7 @@
 /**
  * AutoCAD MCP server (Node.js), packaged as a Claude Desktop Extension (.mcpb).
  *
- * Claude <-(stdio/MCP)-> this file <-(TCP 127.0.0.1:9877, one-line JSON)-> "ACAD MCP Bridge" .NET add-in in AutoCAD.
+ * Claude <-(stdio/MCP)-> this file <-(TCP 127.0.0.1:9878, one-line JSON)-> "SRAutoCAD MCP Bridge" .NET add-in in AutoCAD.
  *
  * Units: drawing units (mm in a metric drawing), areas in m², angles in degrees counter-clockwise from +X.
  * Notes for running inside Claude Desktop (built-in Node), same as SketchUp MCP:
@@ -66,13 +66,13 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const READ_ONLY_CMDS = new Set(['ping', 'drawing_info', 'list_layers', 'list_blocks', 'query_entities', 'selection_info',
   'quantity_takeoff', 'check_drawing', 'screenshot', 'view_image', 'image_info', 'select_entities', 'view_list', 'view_diff',
   'layer_survey', 'plan_geometry', 'drawing_diff', 'model_map', 'layout_views', 'view_extents', 'measure_model', 'annotation_data',
-  'text_list']);
+  'text_list', 'swarm_status']);
 const NO_UNDO_CMDS = new Set(['undo', 'save_drawing', 'open_drawing', 'new_drawing', 'export_pdf']);
 
 function afterSendHint(cmd) {
   if (READ_ONLY_CMDS.has(cmd)) {
     return ' This command does not modify the drawing and can be retried; for large drawings increase the timeout first ' +
-      '(Claude Desktop: Settings > Extensions > AutoCAD MCP > Configure; other clients: AUTOCAD_MCP_TIMEOUT).';
+      '(Claude Desktop: Settings > Extensions > SRAutoCAD MCP > Configure; other clients: AUTOCAD_MCP_TIMEOUT).';
   }
   if (NO_UNDO_CMDS.has(cmd)) {
     return ` Command '${cmd}' MAY HAVE ALREADY RUN (AutoCAD keeps working on it). Do NOT retry right away and do NOT use undo: ` +
@@ -108,7 +108,7 @@ function envNumber(key, def, min, max) {
 }
 
 const HOST = envValue('AUTOCAD_MCP_HOST') ?? '127.0.0.1';
-const PORT = Math.round(envNumber('AUTOCAD_MCP_PORT', 9877, 1, 65535));
+const PORT = Math.round(envNumber('AUTOCAD_MCP_PORT', 9878, 1, 65535));
 const TIMEOUT = envNumber('AUTOCAD_MCP_TIMEOUT', 120, 1, 3600);
 const CONNECT_TIMEOUT_MS = 5000;
 const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
@@ -118,7 +118,7 @@ let nextId = 1;
 class AcadError extends Error {}
 
 function log(msg) {
-  process.stderr.write(`[autocad-mcp] ${msg}\n`);
+  process.stderr.write(`[srautocad-mcp] ${msg}\n`);
 }
 
 // The bridge serves one client at a time: commands are queued so each timeout starts when its turn comes.
@@ -258,7 +258,7 @@ function send(cmd, params = {}, label = cmd) {
         finish(new AcadError(
           `Cannot connect to AutoCAD at ${HOST}:${PORT}. If AutoCAD was just started or is opening a drawing, the bridge listens only ` +
           'once AutoCAD has finished loading (1-2 minutes with a large drawing): wait and retry. Otherwise open AutoCAD (full version ' +
-          '2021-2024) and type MCPSTATUS in its command line (MCPSTART starts the bridge). If the command is unknown, the bridge is not ' +
+          '2021-2024) and type SRMCPSTATUS in its command line (SRMCPSTART starts the bridge). If the command is unknown, the bridge is not ' +
           'installed: run install_autocad_bridge, then restart AutoCAD.',
         ));
       } else {
@@ -306,10 +306,10 @@ function send(cmd, params = {}, label = cmd) {
 
 // ---------------------------------------------------------------- tool registration helpers
 const server = new McpServer(
-  { name: 'autocad', version: VERSION },
+  { name: 'srautocad', version: VERSION },
   {
     instructions: [
-      'Controls the drawing open in AutoCAD through the "ACAD MCP Bridge" add-in (127.0.0.1). Working rules:',
+      'Controls the drawing open in AutoCAD through the "SRAutoCAD MCP Bridge" add-in (127.0.0.1). Working rules:',
       '0. Ask before you assume: before drawing, list for the user what the request does not say or what cannot be read (dimensions, ' +
         'heights, roof, materials and finishes, furniture, structural sizes and bars...) with the value you would assume for each, and ' +
         'draw only after they confirm or change them. draw_plan, draw_elevation, draw_section, draw_structure_detail and the interior ' +
@@ -339,6 +339,11 @@ const server = new McpServer(
       '8. A timed-out edit may already have run: check before repeating.',
       '9. Rooms: give each room a point inside; draw_plan measures its area from the walls (never type areas). quantity_takeoff and check_drawing report QS and QA.',
       '10. Changing a drawing these tools made (also one reopened later): do not draw it again beside the old one. list_views names its views and, with plan: true, returns the plan description the drawing keeps; change that description and call draw_plan with update: true, then call each tool it lists under stale_views again with update: true (and the arguments list_views shows): every view is replaced where it stands, so its sheet keeps showing it; export the sheets again. A drawing these tools did not make has no views: edit it entity by entity (query_entities, transform_entities, set_properties, delete_entities, draw_entities).',
+      '11. SwarmRebuild (demo videos): swarm_rebuild replays an existing .dwg into the open drawing (new_drawing first) with up to 30 cursors, ' +
+        'stroke by stroke, in the seconds given; it returns at once and runs in AutoCAD on a timer. Follow it with swarm_status; swarm_stop ' +
+        'finishes at once. While it runs, tools that change the drawing are refused. For a large model with many sheets pass window ' +
+        '(a region of the source) so that the strokes are big enough on screen. It is an animation of a finished drawing: never present it ' +
+        'as AI agents designing or drawing it.',
     ].join('\n'),
   },
 );
@@ -632,7 +637,7 @@ server.registerTool('ping', {
   } catch (e) {
     // AutoCAD running but the bridge not listening yet: it is still starting or opening a drawing
     if (/Cannot connect/.test(String(e.message)) && (await acadRunning())) {
-      throw new Error('Cannot connect to AutoCAD: AutoCAD is running but its bridge does not answer yet; it is probably still starting or opening a drawing (1-2 minutes with a large drawing). Retry in a minute; if it stays so, type MCPSTATUS in AutoCAD (MCPSTART starts the bridge).');
+      throw new Error('Cannot connect to AutoCAD: AutoCAD is running but its bridge does not answer yet; it is probably still starting or opening a drawing (1-2 minutes with a large drawing). Retry in a minute; if it stays so, type SRMCPSTATUS in AutoCAD (SRMCPSTART starts the bridge).');
     }
     throw e;
   }
@@ -4743,8 +4748,36 @@ server.registerTool('draw_mep_notes', {
   return text({ count: res.count, bounds: res.bounds });
 }));
 
+// ---------------------------------------------------------------- SwarmRebuild
+bridgeTool('swarm_rebuild',
+  'SwarmRebuild show for a demo video: up to 30 coloured cursors replay an existing .dwg into the open drawing stroke by stroke ' +
+  '(grids first, then the main work, then dimensions and text typed letter by letter); each finished object is copied for real ' +
+  'with its layer, block and styles, so the result is the source drawing. The source file is only read. Call new_drawing first ' +
+  '(an empty drawing is required unless allow_existing=true). Returns at once: the run goes on in AutoCAD on a timer for about ' +
+  '`seconds`; follow it with swarm_status, swarm_stop finishes at once. Tools that change the drawing are refused while it runs. ' +
+  'A model with many sheets far apart looks tiny: pass window (a region of the source model) to rebuild one area. It is an ' +
+  'animation of a finished drawing, not AI drawing it: describe it so.',
+  {
+    path: Str.describe('Source drawing (.dwg), absolute path; read only'),
+    seconds: z.number().min(3).max(1800).default(45).describe('Length of the run in seconds (default 45)'),
+    agents: z.number().int().min(1).max(30).default(8).describe('Number of cursors (1-30, default 8)'),
+    window: opt(Window).describe('Only the objects of the source crossing this region [[x1,y1],[x2,y2]] (source coordinates)'),
+    sound: z.boolean().default(false).describe('Click and key sounds in AutoCAD'),
+    allow_existing: z.boolean().default(false).describe('Rebuild into a drawing that already has objects'),
+  },
+  EDIT);
+
+bridgeTool('swarm_status',
+  'Progress of the SwarmRebuild run: phase (grids, main, annotation), objects drawn / total, elapsed and target seconds. After the ' +
+  'run: how it ended (finished, stopped, error, drawing closed) and how many objects were animated or added at once.',
+  {}, READ);
+
+bridgeTool('swarm_stop',
+  'Stop the SwarmRebuild run now: the objects not drawn yet are added at once, so the drawing is complete. Returns the final status.',
+  {}, EDIT);
+
 // ---------------------------------------------------------------- install the bridge into AutoCAD
-const BUNDLE = 'AcadMcpBridge.bundle';
+const BUNDLE = 'SRAcadMcpBridge.bundle';
 
 async function exists(p) {
   try {
@@ -4781,11 +4814,11 @@ async function installedAutoCAD() {
 
 server.registerTool('install_autocad_bridge', {
   description:
-    'Install (or update) the "ACAD MCP Bridge" add-in so the other tools can connect: copies AcadMcpBridge.bundle into ' +
+    'Install (or update) the "SRAutoCAD MCP Bridge" add-in so the other tools can connect: copies SRAcadMcpBridge.bundle into ' +
     '%APPDATA%/Autodesk/ApplicationPlugins, which AutoCAD 2021-2024 loads at startup (restart AutoCAD afterwards; the first ' +
     'time AutoCAD may ask to load an unsigned file: choose "Always load"). dry_run=true only reports.',
   inputSchema: { dry_run: z.boolean().default(false) },
-  annotations: { ...EDIT_IDEMPOTENT, title: 'Install ACAD MCP Bridge' },
+  annotations: { ...EDIT_IDEMPOTENT, title: 'Install SRAutoCAD MCP Bridge' },
 }, async ({ dry_run }) => {
   if (process.platform !== 'win32') throw new Error('AutoCAD with this bridge runs on Windows only.');
   const src = await bundleSource();
@@ -4824,7 +4857,7 @@ server.registerTool('install_autocad_bridge', {
     const keep = new Set(files.map((f) => path.basename(f).toLowerCase()));
     const dllDir = path.join(dest, 'Contents', 'Win64');
     for (const f of await fs.readdir(dllDir).catch(() => [])) {
-      if (/^AcadMcpBridge.*\.dll$/i.test(f) && !keep.has(f.toLowerCase())) {
+      if (/^SRAcadMcpBridge.*\.dll$/i.test(f) && !keep.has(f.toLowerCase())) {
         try {
           await fs.rm(path.join(dllDir, f));
           removed.push(f);
@@ -4837,8 +4870,8 @@ server.registerTool('install_autocad_bridge', {
   let note;
   if (errors.length) note = 'Some files could not be written (see errors). Close AutoCAD and run the tool again.';
   else if (dry_run) note = changed ? `Dry run: ${changed} file(s) would be copied to ${dest}.` : 'Already up to date.';
-  else if (changed) note = 'Bridge installed. Fully quit and reopen AutoCAD (choose "Always load" if AutoCAD asks about the unsigned file), then type MCPSTATUS.';
-  else note = 'Already up to date. If the tools still cannot connect, type MCPSTATUS (or MCPSTART) in AutoCAD.';
+  else if (changed) note = 'Bridge installed. Fully quit and reopen AutoCAD (choose "Always load" if AutoCAD asks about the unsigned file), then type SRMCPSTATUS.';
+  else note = 'Already up to date. If the tools still cannot connect, type SRMCPSTATUS (or SRMCPSTART) in AutoCAD.';
   if (unsupported.length) {
     note += ` AutoCAD ${unsupported.map((a) => a.year || a.release).join(', ')} (.NET 8) is not supported by this build of the bridge.`;
   }

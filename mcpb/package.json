@@ -1,8 +1,8 @@
 {
-  "name": "autocad-mcp",
-  "version": "1.4.0",
+  "name": "srautocad-mcp",
+  "version": "1.0.0",
   "private": true,
-  "description": "AutoCAD MCP server (Node.js) packaged as a Claude Desktop Extension (.mcpb)",
+  "description": "SRAutoCAD MCP server (AutoCAD MCP + SwarmRebuild) (Node.js) packaged as a Claude Desktop Extension (.mcpb)",
   "license": "MIT",
   "type": "module",
   "scripts": {

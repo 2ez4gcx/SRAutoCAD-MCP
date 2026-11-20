@@ -17,8 +17,9 @@ const REPO = path.join(ROOT, '..');
 const DIST = path.join(ROOT, 'dist');
 const STAGE = path.join(DIST, 'bundle');
 const BRIDGE = path.join(REPO, 'bridge');
-const BUNDLE_NAME = 'AcadMcpBridge.bundle';
+const BUNDLE_NAME = 'SRAcadMcpBridge.bundle';
 const BUNDLE = path.join(BRIDGE, 'dist', BUNDLE_NAME);
+const SOUNDS = ['click.wav', 'key.wav'];
 
 // ---- versions must match in package.json, manifest.json and the bridge
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
@@ -59,7 +60,7 @@ let dllName = null;
 if (!SKIP_BRIDGE) {
 fs.rmSync(path.join(BRIDGE, 'dist'), { recursive: true, force: true });
 fs.mkdirSync(path.join(BUNDLE, 'Contents', 'Win64'), { recursive: true });
-const dllPath = path.join(BRIDGE, 'dist', `AcadMcpBridge-${version}.dll`);
+const dllPath = path.join(BRIDGE, 'dist', `SRAcadMcpBridge-${version}.dll`);
 const fw = path.join(process.env.WINDIR || 'C:/Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319');
 const acad = findAcad();
 const sources = fs.readdirSync(path.join(BRIDGE, 'src')).filter((f) => f.endsWith('.cs')).sort().map((f) => path.join(BRIDGE, 'src', f));
@@ -73,20 +74,23 @@ execFileSync(findCsc(), [
 // The file name carries a hash of the build: a running AutoCAD keeps its DLL open, so a new build must not have the
 // same file name for install_autocad_bridge to update the bundle while AutoCAD runs (effective at the next start).
 const dllHash = createHash('sha256').update(fs.readFileSync(dllPath)).digest('hex').slice(0, 8);
-dllName = `AcadMcpBridge-${version}-${dllHash}.dll`;
+dllName = `SRAcadMcpBridge-${version}-${dllHash}.dll`;
 fs.renameSync(dllPath, path.join(BUNDLE, 'Contents', 'Win64', dllName));
+// SwarmRebuild click / key sounds, looked up in "sounds" beside the DLL
+fs.mkdirSync(path.join(BUNDLE, 'Contents', 'Win64', 'sounds'), { recursive: true });
+for (const f of SOUNDS) fs.copyFileSync(path.join(BRIDGE, 'sounds', f), path.join(BUNDLE, 'Contents', 'Win64', 'sounds', f));
 
 // Autoloader manifest: AutoCAD 2021-2024 (R24.x, .NET Framework 4.8) load the DLL at startup.
 const packageContents = `<?xml version="1.0" encoding="utf-8"?>
-<ApplicationPackage SchemaVersion="1.0" AutodeskProduct="AutoCAD" ProductType="Application" Name="ACAD MCP Bridge"
+<ApplicationPackage SchemaVersion="1.0" AutodeskProduct="AutoCAD" ProductType="Application" Name="SRAutoCAD MCP Bridge"
   AppVersion="${version}" Description="Connects Claude (Model Context Protocol) to the open drawing on 127.0.0.1"
-  Author="Khuong Doan" ProductCode="{75BCE122-FC86-429A-BF9B-31D704C5B323}" UpgradeCode="{BA257879-D14E-42C9-9E47-2828FA808F7A}">
+  Author="Khuong Doan" ProductCode="{3E0C2A5B-7D41-4F8E-9A62-5B1D8C47E2F3}" UpgradeCode="{9C7F4E21-2B58-4D03-A6E9-71F0B3D5C8A4}">
   <CompanyDetails Name="Khuong Doan" />
   <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R24.0" SeriesMax="R24.3" />
-  <Components Description="ACAD MCP Bridge">
+  <Components Description="SRAutoCAD MCP Bridge">
     <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R24.0" SeriesMax="R24.3" />
-    <ComponentEntry AppName="AcadMcpBridge" Version="${version}" ModuleName="./Contents/Win64/${dllName}"
-      AppDescription="ACAD MCP Bridge ${version}" LoadOnAutoCADStartup="True" />
+    <ComponentEntry AppName="SRAcadMcpBridge" Version="${version}" ModuleName="./Contents/Win64/${dllName}"
+      AppDescription="SRAutoCAD MCP Bridge ${version}" LoadOnAutoCADStartup="True" />
   </Components>
 </ApplicationPackage>
 `;
@@ -119,7 +123,7 @@ for (const input of Object.keys(built.metafile.inputs)) {
   const lic = fs.readdirSync(dir).find((f) => /^(licen[cs]e|copying)(\.|$)/i.test(f));
   pkgs.set(m[1], { version: meta.version, license: meta.license, text: lic ? fs.readFileSync(path.join(dir, lic), 'utf8').trim() : '(no LICENSE file in the package)' });
 }
-const notices = ['Third-party libraries bundled in server/index.mjs of AutoCAD MCP ' + version, ''];
+const notices = ['Third-party libraries bundled in server/index.mjs of SRAutoCAD MCP ' + version, ''];
 for (const [name, p] of [...pkgs].sort()) notices.push('='.repeat(72), `${name} ${p.version} - ${p.license}`, '-'.repeat(72), p.text, '');
 const NOTICES = notices.join('\n');
 
@@ -145,16 +149,16 @@ if (SKIP_BRIDGE) {
   process.exit(0);
 }
 const bundleFiles = {};
-for (const rel of ['PackageContents.xml', `Contents/Win64/${dllName}`]) {
+for (const rel of ['PackageContents.xml', `Contents/Win64/${dllName}`, ...SOUNDS.map((f) => `Contents/Win64/sounds/${f}`)]) {
   const data = fs.readFileSync(path.join(BUNDLE, rel));
   write(`bridge/${BUNDLE_NAME}/${rel}`, data);
   bundleFiles[`${BUNDLE_NAME}/${rel}`] = data;
 }
 // Zip of the bundle for a manual install (unzip into %APPDATA%\Autodesk\ApplicationPlugins).
-fs.writeFileSync(path.join(DIST, `AcadMcpBridge-${version}.bundle.zip`), Buffer.from(zipSync(bundleFiles, { level: 9 })));
+fs.writeFileSync(path.join(DIST, `SRAcadMcpBridge-${version}.bundle.zip`), Buffer.from(zipSync(bundleFiles, { level: 9 })));
 
 const out = path.join(DIST, `${manifest.name}-${version}.mcpb`);
 mcpb('validate', path.join(STAGE, 'manifest.json'));
 fs.rmSync(out, { force: true });
 mcpb('pack', STAGE, out);
-console.log(`\n=> ${out}\n=> ${path.join(DIST, `AcadMcpBridge-${version}.bundle.zip`)}`);
+console.log(`\n=> ${out}\n=> ${path.join(DIST, `SRAcadMcpBridge-${version}.bundle.zip`)}`);

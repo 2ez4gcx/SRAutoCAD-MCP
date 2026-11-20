@@ -1,6 +1,6 @@
-// run_lisp: the code (comments removed) is handed to AutoLISP in the variable mcp:code with Document.SetLispSymbol - no
+// run_lisp: the code (comments removed) is handed to AutoLISP in the variable srmcp:code with Document.SetLispSymbol - no
 // file is written, so AutoCAD's SECURELOAD never asks about it - then read and evaluated from the command line inside an
-// UNDO group; (mcp-return id status value) hands the result (or the error message) back to the bridge.
+// UNDO group; (srmcp-return id status value) hands the result (or the error message) back to the bridge.
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -58,18 +58,18 @@ namespace AcadMcp
             string code = Clean(p.ReqStr("code"));
             bool undoGroup = p.Bool("undo_group", true);
             string id = Guid.NewGuid().ToString("N").Substring(0, 12);
-            ctx.Doc.SetLispSymbol("mcp:code", "(progn " + code + "\n)");
+            ctx.Doc.SetLispSymbol("srmcp:code", "(progn " + code + "\n)");
             lock (_pending) _pending[id] = finish;
 
             var sb = new StringBuilder();
-            sb.Append("(progn (setq mcp:echo (getvar \"CMDECHO\")) (setvar \"CMDECHO\" 0)");
+            sb.Append("(progn (setq srmcp:echo (getvar \"CMDECHO\")) (setvar \"CMDECHO\" 0)");
             if (undoGroup) sb.Append(" (command \"_.UNDO\" \"_BE\")");
-            sb.Append(" (setq mcp:r (vl-catch-all-apply (function (lambda () (eval (read mcp:code))))))");
+            sb.Append(" (setq srmcp:r (vl-catch-all-apply (function (lambda () (eval (read srmcp:code))))))");
             if (undoGroup) sb.Append(" (command \"_.UNDO\" \"_E\")");
-            sb.Append(" (setvar \"CMDECHO\" mcp:echo)");
-            sb.Append(" (if (vl-catch-all-error-p mcp:r) (mcp-return \"").Append(id).Append("\" \"ERR\" (vl-catch-all-error-message mcp:r))");
-            sb.Append(" (mcp-return \"").Append(id).Append("\" \"OK\" mcp:r))");
-            sb.Append(" (setq mcp:r nil mcp:code nil) (princ))\n");
+            sb.Append(" (setvar \"CMDECHO\" srmcp:echo)");
+            sb.Append(" (if (vl-catch-all-error-p srmcp:r) (srmcp-return \"").Append(id).Append("\" \"ERR\" (vl-catch-all-error-message srmcp:r))");
+            sb.Append(" (srmcp-return \"").Append(id).Append("\" \"OK\" srmcp:r))");
+            sb.Append(" (setq srmcp:r nil srmcp:code nil) (princ))\n");
             ctx.Doc.SendStringToExecute(sb.ToString(), true, false, false);
         }
 

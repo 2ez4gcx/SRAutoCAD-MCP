@@ -76,6 +76,10 @@ namespace AcadMcp
             Reg("open_drawing", Mode.App, Media.Open);
             Reg("close_drawing", Mode.App, Media.Close);
             Reg("new_drawing", Mode.Session, Media.New);
+            // SwarmRebuild: the run itself goes on in a timer after swarm_rebuild returns
+            Reg("swarm_rebuild", Mode.Write, SwarmRebuild.SwarmRun.ToolStart);
+            Reg("swarm_status", Mode.Session, SwarmRebuild.SwarmRun.ToolStatus);
+            Reg("swarm_stop", Mode.App, SwarmRebuild.SwarmRun.ToolStop);
         }
 
         // ---------------------------------------------------------------- read

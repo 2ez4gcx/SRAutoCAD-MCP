@@ -1,4 +1,4 @@
-// ACAD MCP Bridge: runs inside AutoCAD, listens on 127.0.0.1 (default port 9877) and executes one JSON command per
+// SRAutoCAD MCP Bridge (ACAD MCP Bridge + SwarmRebuild): runs inside AutoCAD, listens on 127.0.0.1 (default port 9878) and executes one JSON command per
 // connection on AutoCAD's main thread. Protocol (same as SketchUp MCP):
 //   request  {"id": 1, "cmd": "draw_entities", "params": {...}}\n
 //   response {"id": 1, "ok": true, "result": ...}\n   or   {"id": 1, "ok": false, "error": "..."}\n
@@ -47,16 +47,16 @@ namespace AcadMcp
         }
     }
 
-    /// <summary>Port and autostart, kept in %APPDATA%\AcadMcp\settings.json.</summary>
+    /// <summary>Port and autostart, kept in %APPDATA%\SRAcadMcp\settings.json.</summary>
     public static class Settings
     {
-        public const int DefaultPort = 9877;
+        public const int DefaultPort = 9878;
         public static int Port = DefaultPort;
         public static bool AutoStart = true;
 
         public static string Dir
         {
-            get { return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AcadMcp"); }
+            get { return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SRAcadMcp"); }
         }
 
         static string FilePath { get { return System.IO.Path.Combine(Dir, "settings.json"); } }
@@ -86,7 +86,7 @@ namespace AcadMcp
 
     public static class Bridge
     {
-        public static readonly string VERSION = "1.4.0";
+        public static readonly string VERSION = "1.0.0";
         const int MaxRequestBytes = 64 * 1024 * 1024;
 
         static Control _ui;
@@ -145,7 +145,7 @@ namespace AcadMcp
             _listener = new TcpListener(IPAddress.Loopback, Settings.Port);
             _listener.Start(8);
             _running = true;
-            _thread = new Thread(AcceptLoop) { IsBackground = true, Name = "AcadMcpBridge" };
+            _thread = new Thread(AcceptLoop) { IsBackground = true, Name = "SRAcadMcpBridge" };
             _thread.Start();
             Log("Started v" + VERSION + " on 127.0.0.1:" + Settings.Port);
         }
@@ -160,7 +160,7 @@ namespace AcadMcp
 
         public static string Status()
         {
-            return "ACAD MCP Bridge v" + VERSION + ": " + (_running ? "RUNNING on 127.0.0.1:" + Settings.Port : "STOPPED (port " + Settings.Port + ")");
+            return "SRAutoCAD MCP Bridge v" + VERSION + ": " + (_running ? "RUNNING on 127.0.0.1:" + Settings.Port : "STOPPED (port " + Settings.Port + ")");
         }
 
         static void AcceptLoop()
@@ -269,6 +269,8 @@ namespace AcadMcp
                         BusyCommand = doc.CommandInProgress;
                         return;
                     }
+                    // a SwarmRebuild run is drawing into the open drawing: edits wait until it ends
+                    if (SwarmRebuild.SwarmRun.Blocks(Def)) throw new McpError(SwarmRebuild.SwarmRun.BusyMessage);
                     var ctx = new Ctx(doc, Def.Name);
                     switch (Def.Mode)
                     {
@@ -397,21 +399,21 @@ namespace AcadMcp
             if (doc != null) doc.Editor.WriteMessage("\n" + msg + "\n");
         }
 
-        [CommandMethod("MCPSTATUS", CommandFlags.Modal)]
+        [CommandMethod("SRMCPSTATUS", CommandFlags.Modal)]
         public void McpStatus() { Say(Bridge.Status() + "  Log: " + Bridge.LogPath); }
 
-        [CommandMethod("MCPSTART", CommandFlags.Modal)]
+        [CommandMethod("SRMCPSTART", CommandFlags.Modal)]
         public void McpStart()
         {
             try { Bridge.Init(); Bridge.Start(); }
-            catch (Exception e) { Say("Cannot start: " + e.Message + " (another program may use port " + Settings.Port + "; change it with MCPPORT)"); }
+            catch (Exception e) { Say("Cannot start: " + e.Message + " (another program may use port " + Settings.Port + "; change it with SRMCPPORT)"); }
             Say(Bridge.Status());
         }
 
-        [CommandMethod("MCPSTOP", CommandFlags.Modal)]
+        [CommandMethod("SRMCPSTOP", CommandFlags.Modal)]
         public void McpStop() { Bridge.Stop(); Say(Bridge.Status()); }
 
-        [CommandMethod("MCPPORT", CommandFlags.Modal)]
+        [CommandMethod("SRMCPPORT", CommandFlags.Modal)]
         public void McpPort()
         {
             Document doc = AcApp.DocumentManager.MdiActiveDocument;
@@ -430,17 +432,17 @@ namespace AcadMcp
             {
                 try { Bridge.Start(); } catch (Exception e) { Say("Cannot start: " + e.Message); }
             }
-            Say(Bridge.Status() + "  Set the same port in Claude (Settings > Extensions > AutoCAD MCP > Configure).");
+            Say(Bridge.Status() + "  Set the same port in Claude (Settings > Extensions > SRAutoCAD MCP > Configure).");
         }
 
-        [CommandMethod("MCPLOG", CommandFlags.Modal)]
+        [CommandMethod("SRMCPLOG", CommandFlags.Modal)]
         public void McpLog()
         {
             try { Process.Start("notepad.exe", "\"" + Bridge.LogPath + "\""); } catch (Exception e) { Say(e.Message); }
         }
 
-        /// <summary>(mcp-return "id" "OK"|"ERR" value): how run_lisp gets its result back.</summary>
-        [LispFunction("mcp-return")]
+        /// <summary>(srmcp-return "id" "OK"|"ERR" value): how run_lisp gets its result back.</summary>
+        [LispFunction("srmcp-return")]
         public object McpReturn(ResultBuffer args)
         {
             Lisp.Return(args);

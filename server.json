@@ -1,18 +1,18 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.2ez4gcx/autocad-mcp",
-  "title": "AutoCAD MCP",
+  "name": "io.github.2ez4gcx/srautocad-mcp",
+  "title": "SRAutoCAD MCP",
   "description": "AI drafting for construction in AutoCAD: KT/KC/NT, MEP, TCVN calc, quantities, sheets, PDF.",
-  "version": "1.4.0",
-  "websiteUrl": "https://github.com/2ez4gcx/autocad-mcp",
+  "version": "1.0.0",
+  "websiteUrl": "https://github.com/2ez4gcx/srautocad-mcp",
   "repository": {
-    "url": "https://github.com/2ez4gcx/autocad-mcp",
+    "url": "https://github.com/2ez4gcx/srautocad-mcp",
     "source": "github",
     "id": "1443812223"
   },
   "icons": [
     {
-      "src": "https://raw.githubusercontent.com/2ez4gcx/autocad-mcp/v1.4.0/mcpb/icon.png",
+      "src": "https://raw.githubusercontent.com/2ez4gcx/srautocad-mcp/v1.0.0/mcpb/icon.png",
       "mimeType": "image/png",
       "sizes": [
         "512x512"
@@ -22,18 +22,18 @@
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/2ez4gcx/autocad-mcp/releases/download/v1.4.0/autocad-mcp-1.4.0.mcpb",
-      "version": "1.4.0",
-      "fileSha256": "63656cf271e21ad1a86a6520d69933099b18500c61d9630b725d8db0a2b72975",
+      "identifier": "https://github.com/2ez4gcx/srautocad-mcp/releases/download/v1.0.0/srautocad-mcp-1.0.0.mcpb",
+      "version": "1.0.0",
+      "fileSha256": "f4b924fa85733aaec9bf8539bf7a16d85e3e0ca3db558c5e071b77d2945fa97b",
       "transport": {
         "type": "stdio"
       },
       "environmentVariables": [
         {
           "name": "AUTOCAD_MCP_PORT",
-          "description": "TCP port of the ACAD MCP Bridge add-in in AutoCAD (type MCPPORT in AutoCAD to change it there too)",
+          "description": "TCP port of the SRAutoCAD MCP Bridge add-in in AutoCAD (type SRMCPPORT in AutoCAD to change it there too)",
           "format": "number",
-          "default": "9877",
+          "default": "9878",
           "isRequired": false
         },
         {

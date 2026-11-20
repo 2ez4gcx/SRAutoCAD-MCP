@@ -1,4 +1,4 @@
-# AutoCAD MCP
+# SRAutoCAD MCP
 
 [English](README.md) | **Tiếng Việt**
 
@@ -12,9 +12,30 @@
 
 AutoCAD MCP cho phép Claude làm việc trực tiếp trên bản vẽ đang mở trong AutoCAD. Việc chính của nó là triển khai bản vẽ: từ ảnh scan/ảnh chụp mặt bằng, bản phác tay, ảnh render hoặc mô hình 3D, Claude vẽ thành bản vẽ 2D hoàn chỉnh, đúng layer (tường giao nhau gọn với hatch vật liệu, cửa đi/cửa sổ cắt vào tường, cột, trục định vị có ký hiệu, cầu thang, phòng có diện tích đo từ tường, chuỗi kích thước, ký hiệu, khung tên và xuất PDF). Từ chính mặt bằng đó nó dựng mặt đứng, mặt cắt, vẽ chi tiết bê tông cốt thép (dầm, cột, móng) kèm bảng thống kê thép, bộ hồ sơ thiết kế nội thất (mặt bằng bố trí nội thất, mặt bằng lát sàn, mặt bằng trần đèn, triển khai mặt đứng từng vách, chi tiết đồ gỗ và bảng thống kê vật liệu hoàn thiện), cùng bộ hồ sơ điện và cấp thoát nước (mặt bằng chiếu sáng, ổ cắm có mạch điện, sơ đồ nguyên lý và trục đứng cấp điện, mặt bằng cấp nước, thoát nước, sơ đồ nguyên lý, bể tự hoại) kèm bảng tính và khối lượng. Ngoài ra nó đọc bản vẽ, bóc khối lượng theo layer/block và kiểm tra lỗi bản vẽ.
 
-Cách hoạt động giống [SketchUp MCP](https://github.com/2ez4gcx/sketchup-mcp): một extension cho Claude Desktop (`.mcpb`, chạy trên Node.js có sẵn trong Claude Desktop) và một add-in nhỏ chạy bên trong AutoCAD (**ACAD MCP Bridge**, add-in .NET). Không cần cài Python hay Node.js.
+Cách hoạt động giống [SketchUp MCP](https://github.com/2ez4gcx/sketchup-mcp): một extension cho Claude Desktop (`.mcpb`, chạy trên Node.js có sẵn trong Claude Desktop) và một add-in nhỏ chạy bên trong AutoCAD (**SRAutoCAD MCP Bridge**, add-in .NET). Không cần cài Python hay Node.js.
 
-Phiên bản: **1.4.0** - [tải tại Releases](https://github.com/2ez4gcx/autocad-mcp/releases/latest). Có trong [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.2ez4gcx/autocad-mcp) chính thức với tên `io.github.2ez4gcx/autocad-mcp`.
+Phiên bản: **1.0.0**, dựa trên AutoCAD MCP 1.4.0 (bản gốc: [2ez4gcx/autocad-mcp](https://github.com/2ez4gcx/autocad-mcp)). Chưa có trong MCP Registry.
+
+## SRAutoCAD MCP = AutoCAD MCP + SwarmRebuild
+
+SRAutoCAD MCP là AutoCAD MCP 1.4.0 có thêm **SwarmRebuild** ngay trong bridge: tối đa 30 con trỏ màu dựng lại một bản vẽ có sẵn vào bản vẽ đang mở, từng nét một, theo đúng số giây bạn đặt, để quay video giới thiệu.
+
+- `swarm_rebuild` (`path`, `seconds`, `agents`, `window`, `sound`, `allow_existing`): trục trước, rồi phần chính, cuối cùng là kích thước và chữ gõ từng ký tự. Block, kích thước, bảng, multileader và MText được vẽ từng nét; hatch được đi viền rồi mới tô. Mỗi đối tượng vẽ xong được chép thật sang kèm layer, block và style, nên kết quả chính là bản vẽ nguồn; file nguồn chỉ được đọc. `window` dựng một vùng của model lớn (model có nhiều tờ rải xa nhau sẽ trông rất nhỏ).
+- `swarm_status` xem tiến độ, `swarm_stop` kết thúc ngay (phần còn lại được thêm đủ). Trong lúc đang dựng, các tool sửa bản vẽ bị từ chối.
+- Gõ trong AutoCAD: `SRSWARM` (hỏi file, số giây, số con trỏ và âm thanh) và `SRSWARMSTOP`.
+- Đây là hoạt hình dựng lại một bản vẽ đã có, không phải AI đang vẽ.
+
+Cài song song với AutoCAD MCP mà không đụng nhau:
+
+| | AutoCAD MCP | SRAutoCAD MCP |
+|---|---|---|
+| Extension trong Claude | `autocad-mcp` | `srautocad-mcp` |
+| Add-in trong AutoCAD | `AcadMcpBridge.bundle` | `SRAcadMcpBridge.bundle` |
+| Cổng | 9877 | 9878 |
+| Lệnh AutoCAD | `MCPSTATUS`, `MCPSTART`, `MCPSTOP`, `MCPPORT`, `MCPLOG` | `SRMCPSTATUS`, `SRMCPSTART`, `SRMCPSTOP`, `SRMCPPORT`, `SRMCPLOG`, `SRSWARM`, `SRSWARMSTOP` |
+| Cấu hình và log | `%APPDATA%\AcadMcp` | `%APPDATA%\SRAcadMcp` |
+
+Bản vẽ do bản nào tạo cũng giữ cùng dữ liệu view, nên bản này sửa được bản vẽ của bản kia. Khi cài cả hai, Claude thấy mỗi tool vẽ hai lần (mỗi extension một lần): tắt extension không dùng trong Claude Desktop (Settings > Extensions) cho gọn.
 
 ## Tính năng
 
@@ -243,7 +264,7 @@ Phiên bản: **1.4.0** - [tải tại Releases](https://github.com/2ez4gcx/auto
 - **Xuất file** (`save_drawing`, `screenshot save_path`): DWG 2018/2013/2010/2007/2004/2000 và DXF; `copy=true` (mặc định khi lưu bản cũ hoặc DXF) ghi một bản sao để gửi đi, bản vẽ đang mở giữ nguyên, ngược lại là Save As; ảnh PNG của bản vẽ tới 4096 px.
 - **`run_lisp`**: khi không có tool phù hợp, Claude chạy AutoLISP (kết quả trả về dạng JSON) trong một nhóm Undo. Code không ghi ra đĩa nên AutoCAD không hỏi bảo mật (SECURELOAD).
 - **Mỗi lần sửa bản vẽ là một bước Undo** (`MCP_<TÊN TOOL>` trong danh sách Undo của AutoCAD).
-- **Lệnh trong AutoCAD**: `MCPSTATUS`, `MCPSTART`, `MCPSTOP`, `MCPPORT`, `MCPLOG`.
+- **Lệnh trong AutoCAD**: `SRMCPSTATUS`, `SRMCPSTART`, `SRMCPSTOP`, `SRMCPPORT`, `SRMCPLOG`.
 
 ## Cách hoạt động
 
@@ -251,10 +272,10 @@ Phiên bản: **1.4.0** - [tải tại Releases](https://github.com/2ez4gcx/auto
 Claude Desktop
     |  MCP qua stdio
     v
-autocad-mcp-1.4.0.mcpb        server MCP Node.js, chạy trên Node có sẵn trong Claude Desktop
-    |  mỗi lệnh một yêu cầu JSON, TCP 127.0.0.1:9877 (chỉ trong máy)
+srautocad-mcp-1.0.0.mcpb        server MCP Node.js, chạy trên Node có sẵn trong Claude Desktop
+    |  mỗi lệnh một yêu cầu JSON, TCP 127.0.0.1:9878 (chỉ trong máy)
     v
-ACAD MCP Bridge               add-in .NET trong AutoCAD (bundle tự nạp), chạy lệnh trên luồng chính của AutoCAD
+SRAutoCAD MCP Bridge               add-in .NET trong AutoCAD (bundle tự nạp), chạy lệnh trên luồng chính của AutoCAD
     |  AutoCAD .NET API
     v
 bản vẽ đang mở
@@ -270,11 +291,11 @@ Bridge chạy bên trong AutoCAD (không điều khiển qua COM từ bên ngoà
 
 ## Cài đặt
 
-1. **Cài extension vào Claude Desktop**: tải `autocad-mcp-1.4.0.mcpb` và `AcadMcpBridge-1.4.0.bundle.zip` ở [bản phát hành mới nhất](https://github.com/2ez4gcx/autocad-mcp/releases/latest), rồi vào *Settings > Extensions*, kéo thả file `.mcpb` vào cửa sổ (hoặc *Advanced settings > Install Extension...*), bấm *Install*. Bản build chưa ký số nên Claude Desktop có thể cảnh báo. Các bản 1.2.1-1.3.0 mang tên *Construction AutoCAD MCP*: nếu extension đó đang cài, gỡ nó ở *Settings > Extensions* để tool không bị liệt kê hai lần.
-2. **Cài bridge vào AutoCAD**: trong một cuộc trò chuyện mới, nhờ Claude *"Cài ACAD MCP Bridge vào AutoCAD"* (tool `install_autocad_bridge`). Tool chép `AcadMcpBridge.bundle` vào `%APPDATA%\Autodesk\ApplicationPlugins`, AutoCAD tự nạp khi khởi động. Cài tay: giải nén `AcadMcpBridge-1.4.0.bundle.zip` vào thư mục đó.
-3. **Khởi động lại AutoCAD.** Add-in chưa được ký số: khi AutoCAD hỏi về `AcadMcpBridge-1.4.0-<hash>.dll`, chọn **Always Load**. Mỗi bản bridge mới là một file mới nên sau khi cập nhật AutoCAD sẽ hỏi lại một lần. (Muốn không bao giờ bị hỏi, có thể thêm thư mục bundle vào *Options > Files > Trusted Locations* nếu chính sách IT cho phép.) Gõ `MCPSTATUS` trong AutoCAD, phải thấy `ACAD MCP Bridge v1.4.0: RUNNING on 127.0.0.1:9877`. Sau đó nhờ Claude *"Ping AutoCAD"*.
+1. **Cài extension vào Claude Desktop**: tải `srautocad-mcp-1.0.0.mcpb` và `SRAcadMcpBridge-1.0.0.bundle.zip` ở [bản phát hành mới nhất](https://github.com/2ez4gcx/srautocad-mcp/releases/latest), rồi vào *Settings > Extensions*, kéo thả file `.mcpb` vào cửa sổ (hoặc *Advanced settings > Install Extension...*), bấm *Install*. Bản build chưa ký số nên Claude Desktop có thể cảnh báo. Các bản 1.2.1-1.3.0 mang tên *Construction AutoCAD MCP*: nếu extension đó đang cài, gỡ nó ở *Settings > Extensions* để tool không bị liệt kê hai lần.
+2. **Cài bridge vào AutoCAD**: trong một cuộc trò chuyện mới, nhờ Claude *"Cài SRAutoCAD MCP Bridge vào AutoCAD"* (tool `install_autocad_bridge`). Tool chép `SRAcadMcpBridge.bundle` vào `%APPDATA%\Autodesk\ApplicationPlugins`, AutoCAD tự nạp khi khởi động. Cài tay: giải nén `SRAcadMcpBridge-1.0.0.bundle.zip` vào thư mục đó.
+3. **Khởi động lại AutoCAD.** Add-in chưa được ký số: khi AutoCAD hỏi về `SRAcadMcpBridge-1.0.0-<hash>.dll`, chọn **Always Load**. Mỗi bản bridge mới là một file mới nên sau khi cập nhật AutoCAD sẽ hỏi lại một lần. (Muốn không bao giờ bị hỏi, có thể thêm thư mục bundle vào *Options > Files > Trusted Locations* nếu chính sách IT cho phép.) Gõ `SRMCPSTATUS` trong AutoCAD, phải thấy `SRAutoCAD MCP Bridge v1.4.0: RUNNING on 127.0.0.1:9878`. Sau đó nhờ Claude *"Ping AutoCAD"*.
 
-Tùy chọn ở *Settings > Extensions > AutoCAD MCP > Configure*: cổng bridge (mặc định 9877; nếu đổi thì gõ `MCPPORT` trong AutoCAD cho khớp) và thời gian chờ mỗi lệnh (mặc định 120 giây).
+Tùy chọn ở *Settings > Extensions > AutoCAD MCP > Configure*: cổng bridge (mặc định 9878; nếu đổi thì gõ `SRMCPPORT` trong AutoCAD cho khớp) và thời gian chờ mỗi lệnh (mặc định 120 giây).
 
 Cập nhật: cài `.mcpb` mới, nhờ Claude cài lại bridge, khởi động lại AutoCAD.
 
@@ -301,21 +322,21 @@ Thêm câu lệnh mẫu: [`mcpb/release-docs/SAMPLE_PROMPTS.md`](mcpb/release-do
 
 | Hiện tượng | Cách xử lý |
 |---|---|
-| `Cannot connect to AutoCAD` | Gõ `MCPSTATUS` trong AutoCAD. Báo lệnh không tồn tại: cài bridge rồi khởi động lại AutoCAD (và cho phép DLL). STOPPED: gõ `MCPSTART`. Cổng 9877 bị chương trình khác dùng: `MCPPORT`. |
-| AutoCAD hỏi về `AcadMcpBridge-...dll` nhưng bridge không chạy | Đã chọn *Do Not Load*: AutoCAD nhớ lựa chọn đó trong cả phiên. Khởi động lại AutoCAD và chọn *Always Load*. |
+| `Cannot connect to AutoCAD` | Gõ `SRMCPSTATUS` trong AutoCAD. Báo lệnh không tồn tại: cài bridge rồi khởi động lại AutoCAD (và cho phép DLL). STOPPED: gõ `SRMCPSTART`. Cổng 9878 bị chương trình khác dùng: `SRMCPPORT`. |
+| AutoCAD hỏi về `SRAcadMcpBridge-...dll` nhưng bridge không chạy | Đã chọn *Do Not Load*: AutoCAD nhớ lựa chọn đó trong cả phiên. Khởi động lại AutoCAD và chọn *Always Load*. |
 | Mỗi lần xuất PDF mất khoảng 30 giây | Bản thân AutoCAD in chậm khi máy in mặc định của Windows là máy in mạng không phản hồi (lệnh PLOT gốc cũng chậm như vậy). Chọn máy in mặc định là máy cục bộ (ví dụ *Microsoft Print to PDF*) hoặc ẩn máy in hệ thống trong AutoCAD (*Options > Plot and Publish*). |
 | `install_autocad_bridge` báo lỗi | Có AutoCAD khác đang giữ file: đóng hết AutoCAD rồi chạy lại. |
 
 ## Bảo mật
 
-Bridge chỉ nghe trên 127.0.0.1, không có xác thực (giống các bridge MCP cục bộ khác): mọi chương trình chạy dưới tài khoản Windows của bạn đều gửi lệnh được, kể cả `run_lisp`. Gõ `MCPSTOP` trong AutoCAD để tắt khi không dùng.
+Bridge chỉ nghe trên 127.0.0.1, không có xác thực (giống các bridge MCP cục bộ khác): mọi chương trình chạy dưới tài khoản Windows của bạn đều gửi lệnh được, kể cả `run_lisp`. Gõ `SRMCPSTOP` trong AutoCAD để tắt khi không dùng.
 
 ## Tự build
 
 ```bat
 cd mcpb
 npm ci
-npm run build    :: biên dịch bridge, đóng gói server, tạo dist/autocad-mcp-<version>.mcpb
+npm run build    :: biên dịch bridge, đóng gói server, tạo dist/srautocad-mcp-<version>.mcpb
 npm test         :: test bộ máy vẽ mặt bằng + smoke test server
 ```
 

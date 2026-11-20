@@ -1,4 +1,4 @@
-# AutoCAD MCP
+# SRAutoCAD MCP
 
 **English** | [Tiếng Việt](README.vi.md)
 
@@ -8,9 +8,30 @@
 
 AutoCAD MCP lets Claude work directly in the drawing you have open in AutoCAD. Its main job is drafting: from a scanned or photographed plan, a sketch, a render or a 3D model, Claude draws a complete, layered 2D drawing (walls with clean junctions and material hatches, doors and windows cut into the walls, columns, grids with bubbles, stairs, rooms with measured areas, dimension chains, symbols, a sheet with a title block and a PDF). From the same plan it derives the elevations and sections, draws reinforced-concrete details (beams, columns, footings) with their bar schedule, the interior design set (furniture layout, floor finish and ceiling plans, interior elevations of each wall, joinery shop drawings and the finish schedule), and the electrical and plumbing sets (lighting and power plans with their circuits, single-line and riser diagrams, water supply and drainage plans, riser diagrams, the septic tank) with their calculations and quantities. It also reads drawings, takes off quantities by layer and block, and checks drawings for common problems.
 
-It works like [SketchUp MCP](https://github.com/2ez4gcx/sketchup-mcp): a Claude Desktop extension (`.mcpb`) that runs on the Node.js built into Claude Desktop, plus a small add-in that runs inside AutoCAD (the **ACAD MCP Bridge**, a .NET add-in). No Python or Node.js install is needed.
+It works like [SketchUp MCP](https://github.com/2ez4gcx/sketchup-mcp): a Claude Desktop extension (`.mcpb`) that runs on the Node.js built into Claude Desktop, plus a small add-in that runs inside AutoCAD (the **SRAutoCAD MCP Bridge**, a .NET add-in). No Python or Node.js install is needed.
 
-Current version: **1.4.0** - [download it from Releases](https://github.com/2ez4gcx/autocad-mcp/releases/latest). Also listed in the official [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.2ez4gcx/autocad-mcp) as `io.github.2ez4gcx/autocad-mcp`.
+Current version: **1.0.0**, based on AutoCAD MCP 1.4.0 (original: [2ez4gcx/autocad-mcp](https://github.com/2ez4gcx/autocad-mcp)). Not in the MCP Registry.
+
+## SRAutoCAD MCP = AutoCAD MCP + SwarmRebuild
+
+SRAutoCAD MCP is AutoCAD MCP 1.4.0 with **SwarmRebuild** built into its bridge: up to 30 coloured cursors replay an existing drawing into the open one, stroke by stroke, timed to the seconds you give, for a demo video.
+
+- `swarm_rebuild` (`path`, `seconds`, `agents`, `window`, `sound`, `allow_existing`): grids first, then the main work, then dimensions and text typed letter by letter. Blocks, dimensions, tables, multileaders and MText are drawn stroke by stroke; hatches are outlined, then filled. Each finished object is copied for real with its layer, block and styles, so the result is the source drawing; the source file is only read. `window` rebuilds one region of a large model (a model with many sheets far apart looks tiny otherwise).
+- `swarm_status` shows the progress, `swarm_stop` finishes at once (the rest of the drawing is added). While a run goes on, the tools that change the drawing are refused.
+- Typed in AutoCAD: `SRSWARM` (asks for the file, the seconds, the number of cursors and the sound) and `SRSWARMSTOP`.
+- It is an animation of a finished drawing, not AI drawing it.
+
+It installs beside AutoCAD MCP without clashing:
+
+| | AutoCAD MCP | SRAutoCAD MCP |
+|---|---|---|
+| Claude extension | `autocad-mcp` | `srautocad-mcp` |
+| AutoCAD add-in | `AcadMcpBridge.bundle` | `SRAcadMcpBridge.bundle` |
+| Port | 9877 | 9878 |
+| AutoCAD commands | `MCPSTATUS`, `MCPSTART`, `MCPSTOP`, `MCPPORT`, `MCPLOG` | `SRMCPSTATUS`, `SRMCPSTART`, `SRMCPSTOP`, `SRMCPPORT`, `SRMCPLOG`, `SRSWARM`, `SRSWARMSTOP` |
+| Settings and log | `%APPDATA%\AcadMcp` | `%APPDATA%\SRAcadMcp` |
+
+Drawings made by either keep the same view records, so each can edit the other's drawings. With both installed, Claude sees the drawing tools twice (once per extension): disable the one you do not use in Claude Desktop (Settings > Extensions) to keep the tool list short.
 
 ## Features
 
@@ -196,7 +217,7 @@ Highlights:
 - **Files** (`save_drawing`, `screenshot save_path`): DWG 2018/2013/2010/2007/2004/2000 and DXF; `copy=true` (the default for older versions and DXF) writes an export copy and leaves the open drawing as it is, otherwise Save As; PNG images of the drawing up to 4096 px.
 - **`run_lisp`**: when no tool fits, Claude runs AutoLISP (results come back as JSON) as one Undo group. The code never touches the disk, so AutoCAD's SECURELOAD does not ask about it.
 - **Every drawing edit is one Undo step** (`MCP_<TOOL>` in AutoCAD's Undo list).
-- **AutoCAD commands**: `MCPSTATUS`, `MCPSTART`, `MCPSTOP`, `MCPPORT`, `MCPLOG`.
+- **AutoCAD commands**: `SRMCPSTATUS`, `SRMCPSTART`, `SRMCPSTOP`, `SRMCPPORT`, `SRMCPLOG`.
 
 ## How it works
 
@@ -204,10 +225,10 @@ Highlights:
 Claude Desktop
     |  MCP over stdio
     v
-autocad-mcp-1.4.0.mcpb        Node.js MCP server, runs on the Node built into Claude Desktop
-    |  one JSON request per command, TCP 127.0.0.1:9877 (localhost only)
+srautocad-mcp-1.0.0.mcpb        Node.js MCP server, runs on the Node built into Claude Desktop
+    |  one JSON request per command, TCP 127.0.0.1:9878 (localhost only)
     v
-ACAD MCP Bridge               .NET add-in inside AutoCAD (autoloader bundle), runs commands on AutoCAD's main thread
+SRAutoCAD MCP Bridge               .NET add-in inside AutoCAD (autoloader bundle), runs commands on AutoCAD's main thread
     |  AutoCAD .NET API
     v
 the open drawing
@@ -223,11 +244,11 @@ The bridge runs inside AutoCAD (not over COM from outside): every command runs o
 
 ## Install
 
-1. **Install the extension in Claude Desktop**: download `autocad-mcp-1.4.0.mcpb` and `AcadMcpBridge-1.4.0.bundle.zip` from the [latest release](https://github.com/2ez4gcx/autocad-mcp/releases/latest), then in *Settings > Extensions* drag and drop the `.mcpb` into the window (or *Advanced settings > Install Extension...*), click *Install*. The build is not code-signed, so Claude Desktop may warn about it. Versions 1.2.1-1.3.0 were named *Construction AutoCAD MCP*: if that extension is installed, remove it in *Settings > Extensions* so the tools are not listed twice.
-2. **Install the bridge in AutoCAD**: in a new chat ask Claude *"Install the ACAD MCP Bridge in AutoCAD"* (tool `install_autocad_bridge`). It copies `AcadMcpBridge.bundle` into `%APPDATA%\Autodesk\ApplicationPlugins`, which AutoCAD loads at startup. Manual install: unzip `AcadMcpBridge-1.4.0.bundle.zip` into that folder.
-3. **Restart AutoCAD.** The add-in is not digitally signed: when AutoCAD asks about `AcadMcpBridge-1.4.0-<hash>.dll`, choose **Always Load**. Each new bridge build is a new file, so AutoCAD asks again after an update. (To never be asked, you can add the bundle folder to *Options > Files > Trusted Locations*, if your IT policy allows it.) Type `MCPSTATUS` in AutoCAD: it should say `ACAD MCP Bridge v1.4.0: RUNNING on 127.0.0.1:9877`. Then ask Claude *"Ping AutoCAD"*.
+1. **Install the extension in Claude Desktop**: download `srautocad-mcp-1.0.0.mcpb` and `SRAcadMcpBridge-1.0.0.bundle.zip` from the [latest release](https://github.com/2ez4gcx/srautocad-mcp/releases/latest), then in *Settings > Extensions* drag and drop the `.mcpb` into the window (or *Advanced settings > Install Extension...*), click *Install*. The build is not code-signed, so Claude Desktop may warn about it. Versions 1.2.1-1.3.0 were named *Construction AutoCAD MCP*: if that extension is installed, remove it in *Settings > Extensions* so the tools are not listed twice.
+2. **Install the bridge in AutoCAD**: in a new chat ask Claude *"Install the SRAutoCAD MCP Bridge in AutoCAD"* (tool `install_autocad_bridge`). It copies `SRAcadMcpBridge.bundle` into `%APPDATA%\Autodesk\ApplicationPlugins`, which AutoCAD loads at startup. Manual install: unzip `SRAcadMcpBridge-1.0.0.bundle.zip` into that folder.
+3. **Restart AutoCAD.** The add-in is not digitally signed: when AutoCAD asks about `SRAcadMcpBridge-1.0.0-<hash>.dll`, choose **Always Load**. Each new bridge build is a new file, so AutoCAD asks again after an update. (To never be asked, you can add the bundle folder to *Options > Files > Trusted Locations*, if your IT policy allows it.) Type `SRMCPSTATUS` in AutoCAD: it should say `SRAutoCAD MCP Bridge v1.4.0: RUNNING on 127.0.0.1:9878`. Then ask Claude *"Ping AutoCAD"*.
 
-Options in *Settings > Extensions > AutoCAD MCP > Configure*: the bridge port (default 9877; if you change it, also type `MCPPORT` in AutoCAD) and the timeout per command (default 120 s).
+Options in *Settings > Extensions > AutoCAD MCP > Configure*: the bridge port (default 9878; if you change it, also type `SRMCPPORT` in AutoCAD) and the timeout per command (default 120 s).
 
 To update: install the new `.mcpb`, ask Claude to install the bridge again, restart AutoCAD.
 
@@ -255,30 +276,30 @@ More prompts: [`mcpb/release-docs/SAMPLE_PROMPTS.md`](mcpb/release-docs/SAMPLE_P
 The server is a standard MCP server over stdio. Extract the `.mcpb` (it is a zip) and register `node <folder>/server/index.mjs`, for example in Claude Code:
 
 ```bat
-claude mcp add autocad --scope user -e AUTOCAD_MCP_TIMEOUT=120 -- node C:/Tools/autocad-mcp/server/index.mjs
+claude mcp add srautocad --scope user -e AUTOCAD_MCP_TIMEOUT=120 -- node C:/Tools/srautocad-mcp/server/index.mjs
 ```
 
-Environment variables: `AUTOCAD_MCP_PORT` (default 9877), `AUTOCAD_MCP_TIMEOUT` (seconds, default 120).
+Environment variables: `AUTOCAD_MCP_PORT` (default 9878), `AUTOCAD_MCP_TIMEOUT` (seconds, default 120).
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| `Cannot connect to AutoCAD` | Type `MCPSTATUS` in AutoCAD. Unknown command: install the bridge and restart AutoCAD (and allow the DLL). STOPPED: `MCPSTART`. Another program on port 9877: `MCPPORT`. |
-| AutoCAD asked about `AcadMcpBridge-...dll` and the bridge does not start | You chose *Do Not Load*: AutoCAD remembers it for the session. Restart AutoCAD and choose *Always Load*. |
+| `Cannot connect to AutoCAD` | Type `SRMCPSTATUS` in AutoCAD. Unknown command: install the bridge and restart AutoCAD (and allow the DLL). STOPPED: `SRMCPSTART`. Another program on port 9878: `SRMCPPORT`. |
+| AutoCAD asked about `SRAcadMcpBridge-...dll` and the bridge does not start | You chose *Do Not Load*: AutoCAD remembers it for the session. Restart AutoCAD and choose *Always Load*. |
 | Every PDF export takes about 30 s | AutoCAD itself plots slowly when the default Windows printer is a network printer that does not answer (AutoCAD's own PLOT command is just as slow). Choose a local default printer (e.g. *Microsoft Print to PDF*) or hide system printers in AutoCAD (*Options > Plot and Publish*). |
 | `install_autocad_bridge` reports errors | Another AutoCAD may hold the files: close every AutoCAD and run it again. |
 
 ## Security
 
-The bridge listens on 127.0.0.1 only, without authentication, like other local MCP bridges: any program running on your computer under your account can send it commands, including `run_lisp`. Use `MCPSTOP` in AutoCAD to stop it when you do not need it.
+The bridge listens on 127.0.0.1 only, without authentication, like other local MCP bridges: any program running on your computer under your account can send it commands, including `run_lisp`. Use `SRMCPSTOP` in AutoCAD to stop it when you do not need it.
 
 ## Build from source
 
 ```bat
 cd mcpb
 npm ci
-npm run build    :: compiles the bridge, bundles the server, packs dist/autocad-mcp-<version>.mcpb
+npm run build    :: compiles the bridge, bundles the server, packs dist/srautocad-mcp-<version>.mcpb
 npm test         :: plan engine unit tests + server smoke test
 ```
 
