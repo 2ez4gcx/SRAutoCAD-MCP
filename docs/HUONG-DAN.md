@@ -36,15 +36,12 @@ Mục lục:
 
 ## 2. Tải file cài đặt
 
-Repo này để **private**, nên chỉ tài khoản có quyền truy cập mới tải được.
+Repo công khai, ai cũng tải được, không cần đăng nhập GitHub.
 
-1. Đăng nhập GitHub bằng tài khoản có quyền vào repo.
-2. Mở trang **Releases** của repo (cột bên phải trang repo, hoặc thêm `/releases` vào cuối địa chỉ repo).
-3. Ở bản mới nhất, tải hai file trong mục *Assets*:
+1. Mở trang bản phát hành mới nhất: <https://github.com/2ez4gcx/SRAutoCAD-MCP/releases/latest>
+2. Tải hai file trong mục *Assets*:
    - `srautocad-mcp-1.0.0.mcpb`: extension cho Claude Desktop (bắt buộc).
    - `SRAcadMcpBridge-1.0.0.bundle.zip`: bridge cho AutoCAD, chỉ cần khi cài tay (xem mục 4, cách B).
-
-Muốn cho người khác tải: vào *Settings > Collaborators* của repo và mời họ, hoặc gửi trực tiếp hai file trên.
 
 ## 3. Cài extension vào Claude Desktop
 
@@ -283,7 +280,7 @@ Mã SwarmRebuild nằm trong `bridge/src/Swarm*.cs`; ba tool phía Claude nằm 
    gh release create v<phiên bản> mcpb/dist/srautocad-mcp-<phiên bản>.mcpb mcpb/dist/SRAcadMcpBridge-<phiên bản>.bundle.zip --title "SRAutoCAD MCP <phiên bản>"
    ```
 
-Workflow `publish-mcp-registry` (chạy tay) dùng để đăng lên MCP Registry. Khi repo còn private thì **đừng chạy** nó: registry cần tải được file từ release công khai.
+Workflow `publish-mcp-registry` (chạy tay: *Actions > publish-mcp-registry > Run workflow*) đăng phiên bản ghi trong `server.json` lên MCP Registry với tên `io.github.2ez4gcx/srautocad-mcp`. Chỉ chạy sau khi release của phiên bản đó đã có file `.mcpb` (registry tải file về và so mã SHA-256). Một phiên bản đã đăng thì không sửa được nữa: sửa gì cũng phải ra phiên bản mới.
 
 ## 15. Cập nhật theo AutoCAD MCP gốc
 
