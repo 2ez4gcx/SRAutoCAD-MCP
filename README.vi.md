@@ -18,6 +18,8 @@ Phiên bản: **1.0.0**, dựa trên AutoCAD MCP 1.4.0 (bản gốc: [2ez4gcx/au
 
 ## SRAutoCAD MCP = AutoCAD MCP + SwarmRebuild
 
+**Hướng dẫn chi tiết từng bước** (cài đặt, SwarmRebuild, mẹo quay video, xử lý sự cố, build và phát hành): [docs/HUONG-DAN.md](docs/HUONG-DAN.md).
+
 SRAutoCAD MCP là AutoCAD MCP 1.4.0 có thêm **SwarmRebuild** ngay trong bridge: tối đa 30 con trỏ màu dựng lại một bản vẽ có sẵn vào bản vẽ đang mở, từng nét một, theo đúng số giây bạn đặt, để quay video giới thiệu.
 
 - `swarm_rebuild` (`path`, `seconds`, `agents`, `window`, `sound`, `allow_existing`): trục trước, rồi phần chính, cuối cùng là kích thước và chữ gõ từng ký tự. Block, kích thước, bảng, multileader và MText được vẽ từng nét; hatch được đi viền rồi mới tô. Mỗi đối tượng vẽ xong được chép thật sang kèm layer, block và style, nên kết quả chính là bản vẽ nguồn; file nguồn chỉ được đọc. `window` dựng một vùng của model lớn (model có nhiều tờ rải xa nhau sẽ trông rất nhỏ).
@@ -293,7 +295,7 @@ Bridge chạy bên trong AutoCAD (không điều khiển qua COM từ bên ngoà
 
 ## Cài đặt
 
-1. **Cài extension vào Claude Desktop**: tải `srautocad-mcp-1.0.0.mcpb` và `SRAcadMcpBridge-1.0.0.bundle.zip` ở [bản phát hành mới nhất](https://github.com/2ez4gcx/srautocad-mcp/releases/latest), rồi vào *Settings > Extensions*, kéo thả file `.mcpb` vào cửa sổ (hoặc *Advanced settings > Install Extension...*), bấm *Install*. Bản build chưa ký số nên Claude Desktop có thể cảnh báo. Các bản 1.2.1-1.3.0 mang tên *Construction AutoCAD MCP*: nếu extension đó đang cài, gỡ nó ở *Settings > Extensions* để tool không bị liệt kê hai lần.
+1. **Cài extension vào Claude Desktop**: tải `srautocad-mcp-1.0.0.mcpb` và `SRAcadMcpBridge-1.0.0.bundle.zip` ở [bản phát hành mới nhất](https://github.com/2ez4gcx/srautocad-mcp/releases/latest), rồi vào *Settings > Extensions*, kéo thả file `.mcpb` vào cửa sổ (hoặc *Advanced settings > Install Extension...*), bấm *Install*. Bản build chưa ký số nên Claude Desktop có thể cảnh báo. Nếu đang cài cả AutoCAD MCP gốc, tắt một trong hai extension ở *Settings > Extensions* để tool không bị liệt kê hai lần. Repo để private: muốn tải ở Releases cần tài khoản GitHub có quyền truy cập.
 2. **Cài bridge vào AutoCAD**: trong một cuộc trò chuyện mới, nhờ Claude *"Cài SRAutoCAD MCP Bridge vào AutoCAD"* (tool `install_autocad_bridge`). Tool chép `SRAcadMcpBridge.bundle` vào `%APPDATA%\Autodesk\ApplicationPlugins`, AutoCAD tự nạp khi khởi động. Cài tay: giải nén `SRAcadMcpBridge-1.0.0.bundle.zip` vào thư mục đó.
 3. **Khởi động lại AutoCAD.** Add-in chưa được ký số: khi AutoCAD hỏi về `SRAcadMcpBridge-1.0.0-<hash>.dll`, chọn **Always Load**. Mỗi bản bridge mới là một file mới nên sau khi cập nhật AutoCAD sẽ hỏi lại một lần. (Muốn không bao giờ bị hỏi, có thể thêm thư mục bundle vào *Options > Files > Trusted Locations* nếu chính sách IT cho phép.) Gõ `SRMCPSTATUS` trong AutoCAD, phải thấy `SRAutoCAD MCP Bridge v1.4.0: RUNNING on 127.0.0.1:9878`. Sau đó nhờ Claude *"Ping AutoCAD"*.
 

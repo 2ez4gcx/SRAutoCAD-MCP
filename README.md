@@ -14,6 +14,8 @@ Current version: **1.0.0**, based on AutoCAD MCP 1.4.0 (original: [2ez4gcx/autoc
 
 ## SRAutoCAD MCP = AutoCAD MCP + SwarmRebuild
 
+Step-by-step guide (install, SwarmRebuild, video tips, troubleshooting, build and release), in Vietnamese: [docs/HUONG-DAN.md](docs/HUONG-DAN.md).
+
 SRAutoCAD MCP is AutoCAD MCP 1.4.0 with **SwarmRebuild** built into its bridge: up to 30 coloured cursors replay an existing drawing into the open one, stroke by stroke, timed to the seconds you give, for a demo video.
 
 - `swarm_rebuild` (`path`, `seconds`, `agents`, `window`, `sound`, `allow_existing`): grids first, then the main work, then dimensions and text typed letter by letter. Blocks, dimensions, tables, multileaders and MText are drawn stroke by stroke; hatches are outlined, then filled. Each finished object is copied for real with its layer, block and styles, so the result is the source drawing; the source file is only read. `window` rebuilds one region of a large model (a model with many sheets far apart looks tiny otherwise).
@@ -246,7 +248,7 @@ The bridge runs inside AutoCAD (not over COM from outside): every command runs o
 
 ## Install
 
-1. **Install the extension in Claude Desktop**: download `srautocad-mcp-1.0.0.mcpb` and `SRAcadMcpBridge-1.0.0.bundle.zip` from the [latest release](https://github.com/2ez4gcx/srautocad-mcp/releases/latest), then in *Settings > Extensions* drag and drop the `.mcpb` into the window (or *Advanced settings > Install Extension...*), click *Install*. The build is not code-signed, so Claude Desktop may warn about it. Versions 1.2.1-1.3.0 were named *Construction AutoCAD MCP*: if that extension is installed, remove it in *Settings > Extensions* so the tools are not listed twice.
+1. **Install the extension in Claude Desktop**: download `srautocad-mcp-1.0.0.mcpb` and `SRAcadMcpBridge-1.0.0.bundle.zip` from the [latest release](https://github.com/2ez4gcx/srautocad-mcp/releases/latest), then in *Settings > Extensions* drag and drop the `.mcpb` into the window (or *Advanced settings > Install Extension...*), click *Install*. The build is not code-signed, so Claude Desktop may warn about it. If AutoCAD MCP (the original) is installed too, disable one of the two extensions in *Settings > Extensions* so the tools are not listed twice. The repository is private: downloading from Releases needs a GitHub account with access.
 2. **Install the bridge in AutoCAD**: in a new chat ask Claude *"Install the SRAutoCAD MCP Bridge in AutoCAD"* (tool `install_autocad_bridge`). It copies `SRAcadMcpBridge.bundle` into `%APPDATA%\Autodesk\ApplicationPlugins`, which AutoCAD loads at startup. Manual install: unzip `SRAcadMcpBridge-1.0.0.bundle.zip` into that folder.
 3. **Restart AutoCAD.** The add-in is not digitally signed: when AutoCAD asks about `SRAcadMcpBridge-1.0.0-<hash>.dll`, choose **Always Load**. Each new bridge build is a new file, so AutoCAD asks again after an update. (To never be asked, you can add the bundle folder to *Options > Files > Trusted Locations*, if your IT policy allows it.) Type `SRMCPSTATUS` in AutoCAD: it should say `SRAutoCAD MCP Bridge v1.4.0: RUNNING on 127.0.0.1:9878`. Then ask Claude *"Ping AutoCAD"*.
 
