@@ -10,6 +10,7 @@ import { buildModel, floorsOf } from './elevation.mjs';
 import { gridList, num, PlanError, straightFlights, uStairGeom } from './plan.mjs';
 import { floorTag, TEXT_STYLE, ROOM } from './standards.mjs';
 import { framingPlan, SL } from './structure.mjs';
+import { baseOf, designFoundation, FOUNDATION_TYPES } from './foundation.mjs';
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -230,9 +231,10 @@ export function stirrups(Q, b, h, mat, a = 40) {
 
 /**
  * The slab panels between the beam lines (an orthogonal grid), with the edges that have a beam along them, and their
- * loads shared out to those edges as equivalent uniform loads per metre.
+ * loads shared out to those edges as equivalent uniform loads per metre. stray: the others instead, the pieces of slab
+ * within the frame that no pair of beams carries (the inner corner of an L without a beam across it).
  */
-export function panelEdges(members, tol = 30) {
+export function panelEdges(members, tol = 30, stray = false) {
   const vert = members.filter((m) => Math.abs(m.d[0]) < 0.01), hor = members.filter((m) => Math.abs(m.d[1]) < 0.01);
   const xs = uniq(vert.map((m) => m.A[0]), tol), ys = uniq(hor.map((m) => m.A[1]), tol);
   const beamOn = (horiz, c, a0, a1) => (horiz ? hor : vert).find((m) => {
@@ -269,10 +271,16 @@ export function panelEdges(members, tol = 30) {
       }
     }
   }
-  return all.filter(({ e }) => {
-    const n = Object.values(e).filter(Boolean).length;
+  // beams on all four sides of a point, however far: within the frame
+  const within = (x, y) => [[hor, 0, 1, x, y], [vert, 1, 0, y, x]].every(([list, j, k, a, b]) => {
+    const cs = list.filter((m) => Math.min(m.A[j], m.B[j]) < a + 1 && Math.max(m.A[j], m.B[j]) > a - 1).map((m) => m.A[k]);
+    return cs.some((c) => c < b) && cs.some((c) => c > b);
+  });
+  return all.filter((c) => {
+    const { e } = c, n = Object.values(e).filter(Boolean).length;
     // fewer than three edges carried, or two adjacent ones: not a slab panel of this frame
-    return !(n < 2 || (n === 2 && !((e.bottom && e.top) || (e.left && e.right))));
+    const panel = !(n < 2 || (n === 2 && !((e.bottom && e.top) || (e.left && e.right))));
+    return stray ? !panel && within((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2) : panel;
   });
 }
 
@@ -285,6 +293,12 @@ function shareOut(cell) {
   const wx = (cell.x1 - cell.x0) / 1000, wy = (cell.y1 - cell.y0) / 1000;
   const { bottom, top, left, right } = cell.e;
   const out = [];
+  if (cell.stray) {
+    // no pair of beams: its whole load on the beams it does meet, so that none is lost on the way down
+    const on = Object.entries(cell.e).filter(([, m]) => m);
+    for (const [k, m] of on) out.push({ edge: k, m, k: (wx * wy) / on.length / (k === 'bottom' || k === 'top' ? wx : wy), kT: (wx * wy) / on.length / (k === 'bottom' || k === 'top' ? wx : wy) });
+    return out;
+  }
   const xPair = bottom && top, yPair = left && right;
   if (xPair && yPair && Math.max(wx, wy) / Math.min(wx, wy) <= 2) {
     // two-way: trapezoid on the long edges, triangle on the short edges
@@ -385,7 +399,14 @@ function slabLoads({ members, above, rooms, stairs, kind, slab, height, lang, ro
     m.extra = m.supports.map(() => 0);
   }
   // the ground beams carry walls only (the ground floor slab lies on the ground)
-  const cells = kind === 'foundation' ? [] : panelEdges(members);
+  const panels = kind === 'foundation' ? [] : panelEdges(members);
+  const strays = kind === 'foundation' ? [] : panelEdges(members, 30, true).map((c) => ({ ...c, stray: true }));
+  const cells = [...panels, ...strays];
+  const open = strays.filter((c) => (c.x1 - c.x0) * (c.y1 - c.y0) > 0.5e6);
+  if (open.length) {
+    const lost = open.filter((c) => !Object.values(c.e).some(Boolean)).length;
+    warnings.push(`${name}: ${open.map((c) => `${r1(((c.x1 - c.x0) * (c.y1 - c.y0)) / 1e6)} m² of slab at (${Math.round((c.x0 + c.x1) / 2)}, ${Math.round((c.y0 + c.y1) / 2)})`).join(', ')} without beams on opposite sides: ${lost ? 'its load is not all carried down' : 'its load is put on the beams it meets'} and no slab bars are designed there; add a beam across the inner corner (a grid line with columns, or a column of the plan)`);
+  }
   const used = new Map();
   const polys = Object.entries(rooms || {});
   const roomOf = (c) => {
@@ -557,7 +578,7 @@ function slabLoads({ members, above, rooms, stairs, kind, slab, height, lang, ro
     const Mc = (build.g * d * d) / 2 + rail * d + Math.max((live.p * d * d) / 2, BALCONY.strip * wS * (d - wS / 2)) * gf;
     addLine(best.m, best.u0, best.u1, { g: gLine, p: pLine, terms: [{ type: 'const', g: gLine, p: pLine, what: 'balcony' }] });
     if (!used.has('balcony|wet')) used.set('balcony|wet', { live: { ...live, vi: `Ban công công xôn (hoặc ${BALCONY.strip} x ${String(BALCONY.width).replace('.', ',')} m)`, en: `Cantilever balcony (or ${BALCONY.strip} x ${BALCONY.width} m)` }, build });
-    bal.push({ box, host: best.m.name, d: r2(d), len: r2(len), g: build.g, gLine, pLine, M: Mc });
+    bal.push({ box, host: best.m.name, horiz: best.horiz, axis: best.horiz ? best.m.A[1] : best.m.A[0], d: r2(d), len: r2(len), g: build.g, gLine, pLine, M: Mc });
   }
   // self-weight of the beams below the slab, plaster on their sides
   for (const m of members) {
@@ -568,7 +589,7 @@ function slabLoads({ members, above, rooms, stairs, kind, slab, height, lang, ro
       m.terms[i].push({ type: 'self' });
     });
   }
-  return { cells, used, wallLoads, balconies: bal };
+  return { cells: panels, strays, used, wallLoads, balconies: bal };
 }
 
 /** The order to analyse the beams in: one that rests on another before the beam that carries it. */
@@ -664,7 +685,7 @@ const columnBars = (b, h) => {
 };
 
 /** Bottom mesh options of a pad footing (d, spacing), by area. */
-const MESH = [[12, 200], [12, 150], [12, 120], [14, 150], [12, 100], [14, 120], [16, 150], [14, 100], [16, 120], [16, 100], [18, 100], [20, 100]];
+export const MESH = [[12, 200], [12, 150], [12, 120], [14, 150], [12, 100], [14, 120], [16, 150], [14, 100], [16, 120], [16, 100], [18, 100], [20, 100]];
 
 /**
  * A square pad footing for N (kN, design) on a column size: side from the bearing pressure (Ntc = N / 1.15 over
@@ -702,9 +723,9 @@ function stripNeed(M, h, a, mat) {
 }
 
 /** The lightest bars of STRIP for the tension T (N/m): {d, s, A (mm²/m), As (needed for that grade), ok}. */
-function stripBars(T, mat, minD = 8) {
+function stripBars(T, mat, minD = 8, bars = STRIP) {
   const rs = (d) => (d < 10 ? mat.sw.Rs : mat.s.Rs);
-  const list = STRIP.filter(([d]) => d >= minD);
+  const list = bars.filter(([d]) => d >= minD);
   const pick = list.find(([d, s]) => ((area(d) * 1000) / s) * rs(d) >= T - 1e-6) ?? list[list.length - 1];
   const A = (area(pick[0]) * 1000) / pick[1];
   return { d: pick[0], s: pick[1], A, As: T / rs(pick[0]), ok: A * rs(pick[0]) >= T - 1e-6 };
@@ -716,8 +737,9 @@ function stripBars(T, mat, minD = 8) {
  * strip moments (span q·l²/8, 9/128, /24; support q·l²/8, /12), the span moments reduced for the twisting of the
  * panel (1 - 5/6·(l/l')²·M/M0). A one-way panel: q·l²/8, /11, /16 in the span, q·l²/8, /12 over the supports.
  * One set of bars for the slab, for its worst panel: bottom along X, bottom along Y, top over the beams between panels.
+ * a: from the face of the slab to the centre of the bars of the shorter way, of the longer way, of the top bars.
  */
-function designSlab(S, mat) {
+export function designSlab(S, mat, { a = [20, 30, 20], bars = STRIP } = {}) {
   const h = S.slab;
   const cells = (S.loads?.cells ?? []).filter((c) => (c.stair ?? 0) < 0.5);
   if (!cells.length || !(h > 0)) return null;
@@ -750,8 +772,8 @@ function designSlab(S, mat) {
     }
     const Ms = Math.max(nx ? (qx * wx * wx) / SUP[nx] : 0, ny ? (qy * wy * wy) / SUP[ny] : 0);
     // the bars of the shorter way lie lowest
-    const ax = wx <= wy ? 20 : 30, ay = wx <= wy ? 30 : 20;
-    const tx = stripNeed(Mx, h, ax, mat), ty = stripNeed(My, h, ay, mat), tt = stripNeed(Ms, h, 20, mat);
+    const ax = wx <= wy ? a[0] : a[1], ay = wx <= wy ? a[1] : a[0];
+    const tx = stripNeed(Mx, h, ax, mat), ty = stripNeed(My, h, ay, mat), tt = stripNeed(Ms, h, a[2], mat);
     ok = ok && tx.ok && ty.ok && tt.ok;
     need.x = Math.max(need.x, tx.T);
     need.y = Math.max(need.y, ty.T);
@@ -763,7 +785,7 @@ function designSlab(S, mat) {
     if (!worst || big > worst.big) worst = { big, wx, wy, q, two };
   }
   // across a one-way panel: distribution bars, a fifth of the main ones at least
-  const x = stripBars(Math.max(need.x, 0.2 * need.y), mat), y = stripBars(Math.max(need.y, 0.2 * need.x), mat), top = stripBars(need.top, mat);
+  const x = stripBars(Math.max(need.x, 0.2 * need.y), mat, 8, bars), y = stripBars(Math.max(need.y, 0.2 * need.x), mat, 8, bars), top = stripBars(need.top, mat, 8, bars);
   return { h, panels: cells.length, worst, M: Mmax, x, y, top, ok: ok && x.ok && y.ok && top.ok };
 }
 
@@ -790,7 +812,7 @@ export function structuralCalc({ spec, rooms = {}, concrete = 'B20', steel = 'CB
     return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
   }), ...(f.spec.wells_below || [])];
   const FOUND = en ? 'FOUNDATION' : 'MÓNG', ROOF = en ? 'ROOF' : 'MÁI';
-  const plain = { size: column.size, at_grids: column.at_grids };
+  const plain = { size: column.size, at_grids: column.at_grids, given: column.given };
   // the levels from the bottom: ground beams (the ground floor walls on them), slabs of floors 2..n, the roof
   const slabs = [];
   {
@@ -824,7 +846,7 @@ export function structuralCalc({ spec, rooms = {}, concrete = 'B20', steel = 'CB
   const stacks = [];
   const stackAt = (p) => {
     let c = stacks.find((q) => near(q.p, p));
-    if (!c) stacks.push((c = { p, name: label(p), R: 0, H: 0, hs: [], levels: [], bottom: null, top: null, on: null }));
+    if (!c) stacks.push((c = { p, name: label(p), R: 0, H: 0, hs: [], levels: [], bottom: null, top: null, on: null, drawn: null }));
     return c;
   };
   // from the top down: loads, analysis, reactions into the columns; a column with none under it rests on a beam
@@ -835,6 +857,7 @@ export function structuralCalc({ spec, rooms = {}, concrete = 'B20', steel = 'CB
     S.loads = slabLoads({ members, above: S.above, rooms: S.rooms, stairs: S.stairs, kind: S.kind, slab: S.slab, height: S.height, lang, roofLive: ROOF_LIVE, balconies: S.balconies, warnings, name: S.name });
     S.members = members;
     S.carried = [];
+    if (S.fp.loose.length) warnings.push(`${S.name}: no beam reaches the columns at ${S.fp.loose.map(label).join(', ')} (no column or wall in line with them within 15 m): they are left out of the frame`);
     // the columns standing on this slab's beams: point loads
     for (const t of transfers[i]) addPoint(members[t.k], t.u, t.P);
     for (const k of restOrder(members)) {
@@ -874,9 +897,12 @@ export function structuralCalc({ spec, rooms = {}, concrete = 'B20', steel = 'CB
     }
     // reactions at this slab's columns (the storey under it); the storey's own weight follows from the column size
     const storey = i > 0 ? (S.level - slabs[i - 1].level) / 1000 : (depth - fH + ground) / 1000;
-    for (const p of S.fp.columnPoints) {
+    for (const [n, p] of S.fp.columnPoints.entries()) {
       const c = stackAt(p);
       if (c.on) continue;
+      // the size the plan draws, the largest of its storeys
+      const z = S.fp.columnSizes[n];
+      if (z && (!c.drawn || z[0] * z[1] > c.drawn[0] * c.drawn[1])) c.drawn = z;
       let R = 0;
       const parts = [];
       // fixed-end moments of the spans on each side of the column (dead load, and dead + live), beam stiffnesses
@@ -1002,9 +1028,11 @@ export function structuralCalc({ spec, rooms = {}, concrete = 'B20', steel = 'CB
     return { N, l0, lambda, phi, As, cap, ecc, ok: N <= cap && (!ecc || ecc.ok), size: t.size, bars: t.bars };
   };
   const designed = stacks.filter((c) => c.levels.length).map((c) => {
-    const first = check(c, tries[0]);
+    // a column the plan draws starts from its own size and never gets smaller
+    const mine = !column.size && c.drawn ? [{ size: c.drawn, bars: column.bars ?? columnBars(...c.drawn) }, ...tries.slice(1).filter((t) => t.size[0] * t.size[1] > c.drawn[0] * c.drawn[1])] : tries;
+    const first = check(c, mine[0]);
     let use = first;
-    for (let k = 1; !use.ok && k < tries.length; k++) use = check(c, tries[k]);
+    for (let k = 1; !use.ok && k < mine.length; k++) use = check(c, mine[k]);
     return { c, first, use };
   });
   const keyOf = (s) => `${s[0]}x${s[1]}`;
@@ -1058,18 +1086,45 @@ export function structuralCalc({ spec, rooms = {}, concrete = 'B20', steel = 'CB
   }
   // pads that overlap or take over half of the plan: strip footings or a raft; pads on the outline: eccentric
   const padAt = columns.filter((c) => c.foot);
+  const wanted = footing.type ?? 'pad';
+  if (!FOUNDATION_TYPES.includes(wanted)) throw new PlanError(`footing.type must be one of ${FOUNDATION_TYPES.join(', ')}`);
   const footprint = ((X1 - X0 + 200) * (Y1 - Y0 + 200)) / 1e6, total = sum(padAt.map((c) => (c.foot.B * c.foot.L) / 1e6));
   const overlap = padAt.some((a, i) => padAt.some((b, j) => j > i && Math.abs(a.at[0] - b.at[0]) < (a.foot.B + b.foot.B) / 2 - 1 && Math.abs(a.at[1] - b.at[1]) < (a.foot.L + b.foot.L) / 2 - 1));
   const edge = padAt.filter((c) => Math.abs(c.at[0] - X0) < 1 || Math.abs(c.at[0] - X1) < 1 || Math.abs(c.at[1] - Y0) < 1 || Math.abs(c.at[1] - Y1) < 1).length;
   const ratio = footprint > 0 ? total / footprint : 0;
   const foundation = { pNet, total: r2(total), footprint: r2(footprint), ratio: r2(ratio), overlap, strip: overlap || ratio > 0.5, edge, notes: [] };
-  if (foundation.strip) {
+  // strips or a raft in place of the pads: asked for, or (auto) where the pads crowd the plan
+  const deep = wanted === 'strip' || wanted === 'raft' || (wanted === 'auto' && foundation.strip)
+    ? designFoundation({ cols: columns.filter((c) => c.foot).map((c) => ({ name: c.name, at: c.at, N: c.N, size: c.size })), type: wanted, mat, soil, depth, ground, opts: footing, lang }) : null;
+  foundation.type = deep?.type ?? 'pad';
+  if (deep) {
+    foundation.design = deep;
+    for (const c of padAt) {
+      if (deep.type === 'strip' && deep.alone.includes(c.name)) continue;
+      c.base = baseOf(deep, c.name);
+      c.foot = null;
+      c.footOk = deep.ok;
+      c.bottom = -(depth - c.base.H);
+    }
+    for (const t of padTypes) t.count = columns.filter((c) => c.foot?.mark === t.mark).length;
+    padTypes.splice(0, padTypes.length, ...padTypes.filter((t) => t.count));
+    // the pads that were tried are not part of the design: what was said of them goes
+    for (let i = warnings.length - 1; i >= 0; i--) if (/^footing under /.test(warnings[i]) && columns.some((c) => c.base && warnings[i].startsWith(`footing under ${c.name}:`))) warnings.splice(i, 1);
+    for (let i = assumed.length - 1; i >= 0; i--) if (assumed[i].item === 'footing' && !padTypes.length) assumed.splice(i, 1);
+    assumed.push({ item: 'footing.type', value: deep.type, note: wanted === 'auto' ? `the pads would take ${Math.round(ratio * 100)} % of the plan${overlap ? ' and overlap' : ''}` : 'as asked' }, ...deep.assumed);
+    warnings.push(...deep.warnings);
+    foundation.notes.push(...deep.notes);
+    if (edge && deep.type === 'strip') {
+      foundation.notes.push(en ? 'The strips under the outside walls are drawn centred on their columns: on a site boundary they are eccentric; the engineer designs them.' : 'Móng băng dưới tường biên vẽ đúng tâm cột: sát ranh đất phải làm móng băng lệch tâm; kỹ sư kết cấu thiết kế.');
+      warnings.push('foundation: the strips under the outside walls are centred on their columns: on a site boundary they are eccentric (the engineer designs them)');
+    }
+  } else if (foundation.strip) {
     foundation.notes.push(en
       ? `Pad footings for R = ${soil} kPa take ${r1(total)} m² (${Math.round(ratio * 100)} % of the plan)${overlap ? ' and overlap' : ''}: use strip footings or a raft; the engineer designs the foundation.`
       : `Móng đơn với R = ${soil} kPa cần ${r1(total).toFixed(1).replace('.', ',')} m² (${Math.round(ratio * 100)} % diện tích nhà)${overlap ? ', các móng chồng lên nhau' : ''}: dùng móng băng hoặc móng bè; kỹ sư kết cấu thiết kế móng.`);
-    warnings.push(`foundation: the pads for R = ${soil} kPa take ${r1(total)} m² (${Math.round(ratio * 100)} % of the plan)${overlap ? ' and overlap' : ''}: use strip footings or a raft (the engineer designs them)`);
+    warnings.push(`foundation: the pads for R = ${soil} kPa take ${r1(total)} m² (${Math.round(ratio * 100)} % of the plan)${overlap ? ' and overlap' : ''}: use strip footings or a raft: footing {type: "auto"} designs them (the engineer checks them)`);
   }
-  if (edge) {
+  if (edge && !deep) {
     foundation.notes.push(en
       ? `${edge} pads stand on the outline of the plan and are sized as centred pads: on a site boundary they are eccentric (strap beams) or strip footings; the engineer designs them.`
       : `${edge} móng nằm trên biên nhà, tính như móng đúng tâm: sát ranh đất phải làm móng lệch tâm (có giằng) hoặc móng băng; kỹ sư kết cấu thiết kế.`);
@@ -1130,6 +1185,7 @@ export function structuralCalc({ spec, rooms = {}, concrete = 'B20', steel = 'CB
     design: {
       columns: columns.map((c) => ({ at: c.at, size: c.size, mark: c.mark, bars: c.bars })),
       footings: columns.filter((c) => c.foot).map((c) => ({ at: c.at, ...c.foot })),
+      ...(deep ? { foundation: { type: deep.type, strips: deep.strips, raft: deep.raft ?? null, types: deep.types } } : {}),
     },
   };
 }
@@ -1205,10 +1261,30 @@ export function calcTables(R, lang = 'vi') {
     const on = col.on ? (en ? `on the ${col.on} beams` : `trên dầm sàn ${col.on}`) : null;
     const okc = col.colOk ? (col.first ? (en ? `OK (was ${col.first.size.join('x')})` : `ĐẠT (tăng từ ${col.first.size.join('x')})`) : (en ? 'OK' : 'ĐẠT')) : (en ? 'NO' : 'KHÔNG ĐẠT');
     cr.push([`${col.name} (${col.mark})`, f(col.N, 1), col.size.join('x'), bar(col.bars), f(col.lambda, 1), f(col.phi, 2), f(col.cap, 1), col.ecc ? `${f(col.ecc.M, 1)}; ${col.ecc.util === null ? '> 1' : f(col.ecc.util, 2)}` : '-', okc,
-      on ? '-' : f(col.Areq, 2), on ? '-' : `${col.foot.mark} ${col.foot.B}x${col.foot.L}`, on ? '-' : `${col.foot.H}, Ø${col.foot.mesh.d}a${col.foot.mesh.spacing}`,
+      on || !col.foot ? '-' : f(col.Areq, 2), on ? '-' : col.base ? col.base.mark : `${col.foot.mark} ${col.foot.B}x${col.foot.L}`, on || !col.foot ? '-' : `${col.foot.H}, Ø${col.foot.mesh.d}a${col.foot.mesh.spacing}`,
       on ?? (col.footOk ? (en ? 'OK' : 'ĐẠT') : (en ? 'NO' : 'KHÔNG ĐẠT'))]);
   }
-  t.push({ side: 'right', order: 1, title: en ? `COLUMNS AND PAD FOOTINGS (R = ${R.soil} kPa assumed)` : `CỘT VÀ MÓNG ĐƠN (giả thiết R = ${R.soil} kPa)`, widths: [30, 16, 18, 16, 11, 11, 22, 26, 34, 18, 30, 30, 38], rows: cr });
+  t.push({ side: 'right', order: 1, title: R.foundation?.design ? (en ? `COLUMNS AND FOUNDATION (R = ${R.soil} kPa assumed)` : `CỘT VÀ MÓNG (giả thiết R = ${R.soil} kPa)`) : en ? `COLUMNS AND PAD FOOTINGS (R = ${R.soil} kPa assumed)` : `CỘT VÀ MÓNG ĐƠN (giả thiết R = ${R.soil} kPa)`, widths: [30, 16, 18, 16, 11, 11, 22, 26, 34, 18, 30, 30, 38], rows: cr });
+  const D = R.foundation?.design;
+  if (D) {
+    const ok = (v) => (v ? (en ? 'OK' : 'ĐẠT') : (en ? 'NO' : 'KHÔNG ĐẠT')), st = (r) => (r ? `Ø${r.stirrup.d}a${r.stirrup.support}/a${r.stirrup.span}` : '-');
+    // the ground pressure under each strip or the raft, then the ribs
+    const pr = [[en ? 'FOUNDATION' : 'MÓNG', en ? 'COLUMNS' : 'CỘT', 'Ntc (kN)', 'B x L (m)', en ? 'MEAN p ≤ R (kPa)' : 'p TB ≤ R (kPa)', en ? 'EDGE p ≤ 1.2 R' : 'p MÉP ≤ 1,2 R', en ? 'FLANGE, BARS' : 'CÁNH / BẢN, THÉP', en ? 'RESULT' : 'KẾT LUẬN']];
+    for (const s of D.strips) {
+      const T = D.types.find((x) => x.mark === s.mark);
+      pr.push([s.mark, s.cols.join(', '), f(s.Ntc, 1), `${f(s.B / 1000, 2)} x ${f(s.L, 2)}`, f(s.p, 1), f(s.pMax, 1), `${T.hf}, Ø${T.mesh.d}a${T.mesh.spacing}`, ok(T.ok && s.p <= R.soil + 0.05 && s.pMax <= 1.2 * R.soil + 0.05)]);
+    }
+    if (D.raft) {
+      const q = D.raft, m = (x) => `Ø${x.d}a${x.spacing}`;
+      pr.push([q.mark, en ? 'all' : 'tất cả', f(q.Ntc, 1), `${f(q.B / 1000, 2)} x ${f(q.L / 1000, 2)}`, f(q.p, 1), f(q.pMax, 1), `${q.hf}, ${en ? 'bottom' : 'dưới'} ${m(q.bottom)}, ${en ? 'top' : 'trên'} ${m(q.topX)} / ${m(q.topY)}`, ok(q.ok)]);
+    }
+    t.push({ side: 'right', order: 1.2, title: D.type === 'raft' ? (en ? 'RAFT: GROUND PRESSURE AND PLATE' : 'MÓNG BÈ: ÁP LỰC NỀN VÀ BẢN MÓNG') : (en ? 'STRIP FOOTINGS: GROUND PRESSURE AND FLANGE' : 'MÓNG BĂNG: ÁP LỰC NỀN VÀ CÁNH MÓNG'), widths: [22, 50, 20, 32, 30, 30, 76, 24], rows: pr });
+    t.push({
+      side: 'right', order: 1.4, title: en ? 'FOUNDATION RIBS: FORCES AND REINFORCEMENT' : 'SƯỜN MÓNG: NỘI LỰC VÀ CỐT THÉP', widths: [24, 24, 32, 24, 32, 24, 20, 32, 28],
+      rows: [[en ? 'RIB' : 'SƯỜN', 'b x H', en ? 'M TOP, SPAN (kNm)' : 'M TRÊN, NHỊP (kNm)', en ? 'TOP' : 'THÉP TRÊN', en ? 'M BOTTOM, COLUMN' : 'M DƯỚI, TẠI CỘT', en ? 'BOTTOM' : 'THÉP DƯỚI', 'Q (kN)', en ? 'STIRRUPS' : 'ĐAI', en ? 'RESULT' : 'KẾT LUẬN'],
+        ...D.types.map((x) => [`${x.mark} (SL ${x.count})`, `${x.b}x${x.H}`, f(x.forces.top, 1), x.rib ? bar(x.rib.top) : '-', f(x.forces.bottom, 1), x.rib ? bar(x.rib.bottom) : '-', f(x.forces.Q, 1), st(x.rib), ok(x.ok)])],
+    });
+  }
   return t;
 }
 
@@ -1232,7 +1308,7 @@ export function calcNotes(R, lang = 'vi') {
     'Continuous beams, elastic: live load on all, odd and even spans; end supports (framing into columns) qL²/24. A beam resting on a beam is hinged there and its reaction is a point load on the carrying beam (+P).',
     'Stirrups: Q ≤ Qb + Qsw with c = 2h0; s ≤ h0/2 and 300 near the supports.',
     'Columns: axial load N ≤ φ (Rb A + Rsc As), φ by l0/h with l0 = 0.7 H; and eccentric compression in each storey (TCVN 5574:2018 8.1.2.3): M from the fixed-end moments the beams at the column cannot balance (live load on one side), shared by stiffness, e0 ≥ ea = max(l0/600, h/30, 10), η = 1/(1 - N/Ncr), N e ≤ [M]. No sway moments (wind, earthquake). A size that fails goes up to the next one.',
-    'Pad footings: A = Ntc / (R - γtb Hm), Ntc = N / 1.15; thickness by punching, mesh by the bending of the cantilever; no settlement check.',
+    ...(R.footings.length ? ['Pad footings: A = Ntc / (R - γtb Hm), Ntc = N / 1.15; thickness by punching, mesh by the bending of the cantilever; no settlement check.'] : []),
     ...fnd,
     'Slabs: two-way panels by the Marcus method (load shared by equal deflection, span moments reduced for twisting), one-way panels as strips (span qL²/8, /11, /16; supports qL²/8, /12); one set of bars per slab for its worst panel. Stairs: flight and landing as one simply supported strip. Balconies: cantilevers, top bars run into the floor slab by the cantilever length at least.',
     'Not covered: wind, earthquake (TCVN 9386), deflection, cracking, torsion, details: the engineer completes them.',
@@ -1243,7 +1319,7 @@ export function calcNotes(R, lang = 'vi') {
     'Dầm liên tục, tính đàn hồi: hoạt tải đặt toàn bộ, nhịp lẻ, nhịp chẵn; mô men gối biên (liên kết cột) qL²/24. Dầm gác lên dầm: đầu gác là khớp, phản lực là lực tập trung trên dầm đỡ (+P).',
     'Cốt đai: Q ≤ Qb + Qsw với c = 2h0; s ≤ h0/2 và 300 ở vùng gối.',
     'Cột: nén đúng tâm N ≤ φ (Rb A + Rsc As), φ theo l0/h với l0 = 0,7 H; và nén lệch tâm từng tầng (TCVN 5574:2018 mục 8.1.2.3): M lấy từ mô men ngàm của dầm không cân bằng tại cột (hoạt tải một phía), chia theo độ cứng, e0 ≥ ea = max(l0/600; h/30; 10), η = 1/(1 - N/Ncr), N e ≤ [M]. Chưa xét mô men do tải ngang (gió, động đất). Tiết diện không đạt được tăng lên cỡ kế tiếp.',
-    'Móng đơn: A = Ntc / (R - γtb Hm), Ntc = N / 1,15; chiều cao theo chọc thủng, lưới thép theo mô men công xôn; chưa kiểm tra lún.',
+    ...(R.footings.length ? ['Móng đơn: A = Ntc / (R - γtb Hm), Ntc = N / 1,15; chiều cao theo chọc thủng, lưới thép theo mô men công xôn; chưa kiểm tra lún.'] : []),
     ...fnd,
     'Sàn: ô bản kê 4 cạnh theo phương pháp Marcus (chia tải theo độ võng bằng nhau, giảm mô men nhịp do xoắn), ô bản dầm tính theo dải (nhịp qL²/8, /11, /16; gối qL²/8, /12); mỗi sàn một loại thép theo ô bất lợi nhất. Cầu thang: vế thang và chiếu nghỉ là một dải kê đơn giản. Ban công: công xôn, thép mũ neo vào sàn trong tối thiểu bằng chiều dài vươn.',
     'Chưa xét: tải gió, động đất (TCVN 9386), độ võng, nứt, xoắn dầm, cấu tạo chi tiết: kỹ sư kết cấu bổ sung.',

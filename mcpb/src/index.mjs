@@ -24,12 +24,14 @@ import { buildPlan, planAssumptions, PlanError } from './plan.mjs';
 import { capsWidth, coverSheet, detailCallout, dimStyleName, drawingList, FIELD, fitScale, PROJECT_PROPS, projectValues, titleBlockFits, layerSpecs, layerStyles, LAYERS, PAPERS, ROLE, styleParams, TEXT_STYLE, setDrawingLanguage, titleBlock, viewStyles, viewTitle, ROOM } from './standards.mjs';
 import { beamDetail, beamSchedule, footingDetail, framingPlan, rcSection, rebarSchedule, structureNotes } from './structure.mjs';
 import { symbolDef } from './symbols.mjs';
-import { planSymbolBlocks } from './plansymbols.mjs';
+import { alignment, alreadyThere, packPieces, piecesBounds, planSymbolBlocks, shapeCode, symbolUpdate, unpackPieces } from './plansymbols.mjs';
 import { doorSchedule } from './doors.mjs';
 import { roofPlan } from './roof.mjs';
 import { pitchedRoofPlan } from './roofs.mjs';
 import { flightStairDetail, stairDetail } from './stair.mjs';
 import { beamPrefix, calcCsv, calcSheet, CONCRETE, STEEL, structuralCalc } from './calc.mjs';
+import { detailsOf, stripDetail } from './foundation.mjs';
+import { columnElevations, columnSchedule, slabOf, slabRebarNotes, slabRebarPlan } from './rebarplan.mjs';
 import { boqCsv, boqSheets } from './boq.mjs';
 import { ruleSet } from './rules.mjs';
 import { parseCtb, planCsv, planLayers, readMappingCsv, readStandardCsv } from './layers.mjs';
@@ -52,16 +54,21 @@ import {
 import { LIGHT_BLOCKS } from './symbols.mjs';
 import { LUX_TASKS, lightingCalc, luxTable } from './lux.mjs';
 import { compareBills, otherBill, scaleCheck } from './imagecheck.mjs';
+import { compareSchedule, furnitureGroup, furnitureSchedule, pieceTags, readDescription, scheduleSheet, scheduleTable as furnitureTable } from './furnschedule.mjs';
 import { parsePhotometry } from './photometry.mjs';
 import { arialWidth, openPdf, readPage } from './pdf.mjs';
 import { lineText, mixedMtext, pageToDrawing } from './pdfdraw.mjs';
 import { presentationCheck } from './presentation.mjs';
-import { calcSheetOf, defaultFixtures, legend as mepLegend, maskTexts, signOff, tablesCsv, wallBoxes } from './mep.mjs';
+import { calcSheetOf, defaultFixtures, floorDoors, isOutdoor, legend as mepLegend, maskTexts, planModel, roomKind, signOff, tablesCsv, wallBoxes } from './mep.mjs';
 import {
   DEVICES, electricalBasis, electricalDesign, electricalNotes, electricalPlan, electricalQuantities, electricalTables, riserDiagram, singleLineDiagram,
 } from './electrical.mjs';
 import { FIXTURES, plumbingBasis, plumbingDesign, plumbingNotes, plumbingPlan, plumbingQuantities, plumbingRisers, plumbingTables, septicDetail } from './plumbing.mjs';
 import { electricalWorkbook, plumbingWorkbook } from './mepbooks.mjs';
+import { shareSpaces } from './routes.mjs';
+import { airTable, HVAC_MODES, hvacDesign, hvacNotes, hvacPlan, hvacQuantities, hvacSummary, joinHvac, loadSheet, loadTable } from './hvac.mjs';
+import { kindOf as fireKind, fireAssumed, FIRE_MODES, fireDesign, fireNeeds, fireNotes, firePlan, fireQuantities, fireSummary, fireTable, joinFloors } from './fire.mjs';
+import { circuitTable, trayDesign, trayNotes, trayPlan, trayQuantities, traySheet, trayTable, turnFromWalls } from './cabletray.mjs';
 
 /* global __AUTOCAD_MCP_VERSION__ */
 const VERSION = typeof __AUTOCAD_MCP_VERSION__ !== 'undefined' ? __AUTOCAD_MCP_VERSION__ : '0.0.0-dev';
@@ -152,7 +159,10 @@ async function sendNow(cmd, params = {}, label = cmd) {
   ctx.sent = true;
   const meta = { id: ctx.id, tool: ctx.tool, key: ctx.base, spots: ctx.spots, plan: ctx.planHash ?? undefined, args: ctx.args, extra: ctx.extra, time: new Date().toISOString() };
   const store = first && ctx.planJson && ctx.planHash !== ctx.storedHash ? { plan: ctx.planJson, plan_hash: ctx.planHash } : undefined;
-  const r = await sendDraw(cmd, { ...params, view: { id: ctx.id, erase: first && !!ctx.old, meta: JSON.stringify(meta), ...(store ? { store } : {}) } }, label);
+  // a view changed piece by piece (ctx.pieces) erases only what the call names, and may take in what already stands there
+  const how = !first ? { erase: false } : ctx.pieces ? { erase: false, keep: true, ...(ctx.adopt?.length ? { adopt: ctx.adopt } : {}) } : { erase: !!ctx.old };
+  const r = await sendDraw(cmd, { ...params, view: { id: ctx.id, ...how, meta: JSON.stringify(meta), ...(store ? { store } : {}) } }, label);
+  if (first && ctx.pieces) ctx.erasedBounds = r?.view?.erased_bounds ?? null;
   if (r?.view?.erased !== undefined) {
     ctx.erased = r.view.erased;
     ctx.locked = r.view.locked ?? 0;
@@ -339,6 +349,15 @@ const server = new McpServer(
         'lighting_calc (illuminance of the ceiling plan lights per room against TCVN 7114-1); ' +
         'finishes default by kind of room (the results list them as assumed). Material codes as in SketchUp MCP: FL floor, SK skirting, ' +
         'WL wall, CL ceiling, JN joinery, FN furniture, SN sanitary, EQ equipment, LT lighting; one code = one specification.',
+      '3b. Furniture of a SketchUp model: SketchUp MCP plan_symbols writes the JSON, insert_plan_symbols draws it as blocks (align: two places ' +
+        'the model and the plan both have); never trace it as lines. The model changed: write the JSON again and call it with update: true ' +
+        '(dry_run first shows what changes); then furniture_schedule with update: true. Cable trays, conduit and data runs: ' +
+        'draw_cable_tray_plan over the plan that is there, then cable_tray_schedule for the bill.',
+      '3c. Services: draw_hvac_plan (air conditioning, ventilation) then hvac_schedule; draw_fire_plan (alarm, water, escape: ask for the use of the ' +
+        'building, its storeys, area and height, and pass them) then fire_schedule. On the plan of draw_plan, or over a drawing by others: read its ' +
+        'rooms first (outlines or closed polylines, the doors to the stairs, the outside walls) and show the user what you read. They are preliminary ' +
+        'layouts and counts: say that an engineer (air conditioning) or a qualified fire protection firm designs and signs them. Structure: ' +
+        'draw_slab_rebar_plan and draw_column_schedule after structural_calc, for the structural engineer to check.',
       '4. Layers: keep a layer scheme the drawing already has (pass its layer names); otherwise the standard set (A-WALL, A-DOOR, A-GLAZ, ' +
         'S-GRID, A-ANNO-DIMS...). Every entity gets a layer; never layer 0 or Defpoints; colors/linetypes stay ByLayer.',
       '4b. Drafting conventions: a wall is always its two faces at the real thickness (draw_plan), never one line made thick with a ' +
@@ -567,10 +586,11 @@ function viewResult(res, ctx, known) {
     if (!out || typeof out !== 'object' || Array.isArray(out)) return res;
     const v = { id: ctx.id };
     if (ctx.update && ctx.old) {
-      v.replaced = ctx.erased;
+      if (!ctx.pieces) v.replaced = ctx.erased;
       if (ctx.locked) v.locked = `${ctx.locked} entities of the old view are on locked layers and were left`;
       if (outgrew(ctx.bounds, ctx.erasedBounds)) v.note = 'the view reaches past the one it replaced: the sheets that show it may crop it (create_layout with replace: true makes a sheet again)';
-    } else if (ctx.update) v.note = 'no earlier view of this tool with these arguments in this drawing: drawn as a new view';
+    } else if (ctx.adopt?.length) v.note = `${ctx.adopt.length} pieces drawn earlier without a view are now part of this one`;
+    else if (ctx.update) v.note = 'no earlier view of this tool with these arguments in this drawing: drawn as a new view';
     if (ctx.planBase) v.plan = 'the plan kept in this drawing';
     out.view = v;
     const now = ctx.planJson ? ctx.planHash : known.planHash;
@@ -660,6 +680,7 @@ const FILTER = {
   text_contains: opt(Str),
   window: opt(Window).describe('[[x1,y1],[x2,y2]]'),
   window_mode: z.enum(['crossing', 'inside']).default('crossing'),
+  views: opt(jsonish(z.array(z.string()))).describe('Ids of views (list_views): only what those calls drew'),
   handles: opt(Handles),
   space: opt(Str).describe('model (default), paper, all, current, or a layout name'),
 };
@@ -1850,9 +1871,17 @@ server.registerTool('draw_plan', {
   if (plan.notes.length) r.notes = plan.notes;
   if (plan.assumed.length) r.assumed = plan.assumed;
   const hw = heightWarnings(args.heights);
-  if (hw.length) r.warnings = [...(r.warnings || []), ...hw];
+  const one = sharedOutlines(r.rooms);
+  if (hw.length || one.length) r.warnings = [...(r.warnings || []), ...hw, ...one];
   return text(r);
 });
+
+/** Rooms the bridge found in one space (two names, one area): the quantities count that space once for each name. */
+function sharedOutlines(rooms, floor = '') {
+  const like = (a, b) => a.area_m2 === b.area_m2 && a.perimeter_m === b.perimeter_m, twice = (rooms ?? []).filter((r) => /same space/.test(r.warning ?? ''));
+  const groups = twice.filter((r, i) => !twice.slice(0, i).some((q) => like(q, r))).map((r) => rooms.filter((q) => q === r || like(q, r)).map((q) => q.name));
+  return groups.map((l) => `${floor ? `${floor}: ` : ''}${l.join(', ')} stand in one space (one outline): finishes, lighting and quantities count it once for each name. Give the space one name, or a wall or a glass partition between them; draw_hvac_plan and draw_fire_plan share it out themselves`);
+}
 
 /**
  * draw_plan of a building: the plan of every floor (titled MẶT BẰNG <floor>) side by side in one Undo step; the
@@ -1920,6 +1949,7 @@ async function drawBuilding(args, dryRunOnly) {
     k += n;
     return { name: f.name, level: f.level, height: f.height, offset: offsets[i], rooms };
   });
+  hw.push(...out.flatMap((f) => sharedOutlines(f.rooms, f.name)));
   return text({
     floors: out, count: r.count, bounds: r.bounds, unlabelled_spaces: r.unlabelled_spaces,
     notes: notes.length ? notes : undefined, assumed: assumedOrNone(assumed), warnings: hw.length ? hw : undefined,
@@ -1939,47 +1969,165 @@ server.registerTool('define_block', {
   annotations: EDIT,
 }, async (args) => text(await call('define_block', withStyles(args))));
 
+/** Every block insert of model space that passes the filter, page by page. */
+async function insertsOf(filter = {}, send = sendNow) {
+  const out = [];
+  for (let offset = 0; ;) {
+    const q = await send('query_entities', { ...filter, types: ['INSERT'], limit: 2000, offset });
+    out.push(...(q.entities || []));
+    if (!q.next_offset) return out;
+    offset = q.next_offset;
+  }
+}
+/** The tables made from what a call just changed: they still show it as it was. */
+const outdated = (tool) => {
+  const l = (viewStore.getStore()?.views ?? []).filter((v) => v.tool === tool && v.entities > 0).map((v) => v.id);
+  return l.length ? `${l.join(', ')}: made from the drawing as it was before: call ${tool} with update: true` : undefined;
+};
+/** A list for a result: how many, and the first of them. */
+const few = (l, n = 25) => (l.length ? { count: l.length, pieces: l.slice(0, n), ...(l.length > n ? { more: l.length - n } : {}) } : undefined);
+
 server.registerTool('insert_plan_symbols', {
   description:
     'Furniture of a SketchUp model as blocks: reads the JSON file of SketchUp MCP plan_symbols (json_path) and makes one ' +
     'block per kind of piece and one insert per piece at its place, turn and mirror, on its layer (A-FURN loose furniture, ' +
     'A-FLOR-CASE joinery, A-FLOR-FIXT sanitary, A-EQPM equipment, cut lines A-FURN-CUT inside the blocks). Use it to draw ' +
-    'the furniture of a plan made from a 3D model: never trace furniture as loose lines or outlines. prefix goes before ' +
-    'every block name (default "SU-") so the pieces of two models never share a block; offset [dx, dy] moves them onto ' +
-    'the plan; layers {from: to} renames layers; tag_layers puts each piece on the tag of the model; only [symbol names]; ' +
-    'replace redefines blocks of the same name already in the drawing (otherwise those are kept and named in the result). ' +
-    'dry_run lists what would be drawn. Two Undo steps: the blocks, then the inserts.',
+    'the furniture of a plan made from a 3D model: never trace furniture as loose lines or outlines. ' +
+    'align puts the model on the plan from two places both have (two grid crossings, two corners far apart): {model: [[x, y], ' +
+    '[x, y]], plan: [[x, y], [x, y]]}: the offset and the turn are worked out, and two points that are not the same places are ' +
+    'refused; one pair gives the offset only (rotation: degrees when the model is turned). offset [dx, dy]: a known shift. ' +
+    'The model changed: write the JSON again and call with update: true: only the pieces that were added, removed, moved or ' +
+    'exchanged in the model are drawn again and the kinds whose shape changed are redefined; align, offset, layers, tag_layers ' +
+    'and only are kept from the first call unless given. Pieces the model did not change stay as they are in the drawing, ' +
+    'also when moved, erased or copied there by hand (hand_edits: "discard" makes the drawing the model again). The result ' +
+    'lists the changes and the edits kept; dry_run with update shows them before anything is drawn. Without update, pieces ' +
+    'that already stand in the drawing are not drawn a second time. prefix goes before every block name (default "SU-") so ' +
+    'the pieces of two models never share a block; name tells two sets of one model apart (a floor); layers {from: to} ' +
+    'renames layers; tag_layers puts each piece on the tag of the model; only [symbol names]; replace redefines blocks of ' +
+    'the same name already in the drawing. Two Undo steps: the blocks, then the inserts. furniture_schedule counts the pieces.',
   inputSchema: {
-    json_path: Str, prefix: opt(Str), offset: opt(Point), layers: opt(z.record(z.string(), z.string())),
-    tag_layers: z.boolean().default(false), only: opt(z.array(z.string())), replace: z.boolean().default(false),
+    json_path: Str, prefix: opt(Str), name: opt(Str).describe('Name of this set of pieces, e.g. "Tầng 2"'),
+    align: opt(jsonish(z.object({ model: z.array(Point).min(1).max(2), plan: z.array(Point).min(1).max(2), rotation: opt(z.number()) }))).describe('{model: [[x, y], [x, y]], plan: [[x, y], [x, y]]}: the same two places in the model and in the drawing'),
+    offset: opt(Point), layers: opt(z.record(z.string(), z.string())),
+    tag_layers: opt(z.boolean()), only: opt(z.array(z.string())), replace: z.boolean().default(false),
+    hand_edits: z.enum(['keep', 'discard']).default('keep').describe('With update: what was moved, erased or copied by hand in the drawing stays (keep) or goes back to the model (discard)'),
     dry_run: z.boolean().default(false),
   },
   annotations: EDIT,
 }, async (args) => {
+  const tool = 'insert_plan_symbols';
+  if (args.align && args.offset) throw new Error(`${tool}: give align or offset, not both (align works the offset out)`);
   let data;
   try {
     data = JSON.parse(await fs.readFile(path.resolve(args.json_path), 'utf8'));
   } catch (e) {
-    return text({ error: `cannot read ${args.json_path}: ${e.message}` });
+    throw new Error(`${tool}: cannot read ${args.json_path}: ${e.message}`);
   }
-  let r;
-  try {
-    r = planSymbolBlocks(data, { prefix: args.prefix ?? 'SU-', offset: args.offset, layers: args.layers, tag_layers: args.tag_layers, only: args.only });
-  } catch (e) {
-    return text({ error: e.message });
-  }
-  const out = { ...r.summary, warnings: r.warnings.length ? r.warnings : undefined };
-  if (args.dry_run || !r.blocks.length) return text({ ...out, dry_run: args.dry_run || undefined, drawn: 0, layers: r.layers });
-  const styles = withStyles({}).layer_styles;
-  return text(await exclusive(async () => {
-    const d = await sendNow('define_blocks', { blocks: r.blocks.map((b) => ({ ...b, replace: args.replace, layer_styles: styles })) });
-    const kept = d?.kept?.length ? d.kept : undefined;
-    const w = await sendNow('draw_entities', { entities: r.inserts, layer_styles: styles });
-    return {
-      ...out, drawn: w.count, bounds: w.bounds, defined: d?.defined?.length ?? 0,
-      kept: kept ? { names: kept, note: 'already in the drawing and kept as they were: pass replace=true to redefine them, or another prefix' } : undefined,
+  return exclusive(async () => {
+    const ctx = viewStore.getStore();
+    let old = ctx?.old ?? null, views = ctx?.views ?? null;
+    if (args.update) {
+      if (!(await bridgeAtLeast(sendNow, '1.9.0'))) throw new Error(`${tool}: update needs the bridge 1.9.0 or later in AutoCAD: run install_autocad_bridge, then restart AutoCAD`);
+      if (!ctx) {
+        views = parseViews(await sendNow('view_list', {})).views;
+        old = viewToReplace(views, tool, viewId(tool, args), args.update);
+      }
+    }
+    // an update keeps how the pieces were placed the first time, unless the call says otherwise
+    const a = { prefix: old?.args?.prefix ?? 'SU-' };
+    for (const k of ['align', 'offset', 'layers', 'tag_layers', 'only', 'name']) if (old?.args?.[k] != null && !((k === 'align' && args.offset) || (k === 'offset' && args.align))) a[k] = old.args[k];
+    for (const k of ['prefix', 'align', 'offset', 'layers', 'tag_layers', 'only', 'name']) if (args[k] != null) a[k] = args[k];
+    const al = a.align ? engine(tool, () => alignment(a.align)) : null;
+    let r;
+    try {
+      r = planSymbolBlocks(data, { prefix: a.prefix, offset: al ? al.offset : a.offset, rotation: al?.rotation, layers: a.layers, tag_layers: a.tag_layers, only: a.only });
+    } catch (e) {
+      throw new Error(`${tool}: ${e.message}`);
+    }
+    const { by_symbol: bySymbol, ...summary } = r.summary;
+    const warnings = [...r.warnings, ...(al?.notes ?? [])];
+    const out = {
+      ...summary, ...(old ? {} : { by_symbol: bySymbol }), layers: args.dry_run ? r.layers : undefined,
+      placed: al ? { offset: al.offset, rotation: al.rotation, error_mm: al.error } : undefined, extent: piecesBounds(r) ?? undefined,
     };
-  }));
+    const done = (more) => text({ ...out, ...more, warnings: warnings.length ? warnings : undefined });
+    if (!r.blocks.length) return done({ drawn: 0 });
+    const names = [...new Set(r.inserts.map((i) => i.name))];
+    // the drawing as it is: needed for an update; without one it is only asked whether the pieces are there already
+    let live = null, info = null;
+    try {
+      info = await sendNow('drawing_info', {});
+      live = old ? (await insertsOf({ views: [old.id] })).filter((e) => e.view === old.id) : names.length ? await insertsOf({ block_names: args.update && a.prefix ? [...names, `${a.prefix}*`] : names }) : [];
+    } catch (e) {
+      if (args.update || !args.dry_run) throw e; // a dry run of a first insert works without AutoCAD
+    }
+    if (live && !args.update) {
+      const n = alreadyThere(live, r.inserts);
+      if (n) {
+        return done({
+          drawn: 0, already_there: n,
+          next: `${n} of the ${r.inserts.length} pieces already stand at these places in the drawing: nothing was drawn. The model changed: call again with update: true. A second set on purpose: give another prefix, offset or align.`,
+        });
+      }
+    }
+    const x = out.extent, e = info?.extents;
+    if (x && e && !old && (x[0] > e.max[0] || x[2] < e.min[0] || x[1] > e.max[1] || x[3] < e.min[1]))
+      warnings.push(`the pieces land at [${x.join(', ')}], outside what the drawing has (${[...e.min.slice(0, 2), ...e.max.slice(0, 2)].map(Math.round).join(', ')}): the model and the plan do not share their origin. Give align with two places both have${args.dry_run ? '' : ', with update: true'}`);
+    const codes = Object.fromEntries(r.blocks.map((b) => [b.name, shapeCode(b)]));
+    const was = old?.extra?.shapes ?? {};
+    const reshaped = old ? r.blocks.filter((b) => was[b.name] && was[b.name] !== codes[b.name]).map((b) => b.name) : [];
+    let u = null;
+    if (args.update) {
+      // pieces no view owns (drawn by a version that kept none) are taken in; those of another view are not touched
+      // and those far from this set (another floor drawn with the same blocks) neither
+      const b = out.extent, near = (i) => b && i.at[0] >= b[0] - 2000 && i.at[0] <= b[2] + 2000 && i.at[1] >= b[1] - 2000 && i.at[1] <= b[3] + 2000;
+      const loose = old ? [] : live.filter((i) => !i.view);
+      const mine = old ? live : loose.filter(near);
+      if (loose.length > mine.length) warnings.push(`${loose.length - mine.length} inserts of the same blocks stand away from this set and were not touched`);
+      if (old || mine.length) {
+        const before = old ? unpackPieces(old.extra?.pieces) : null;
+        u = symbolUpdate({ before, live: mine, now: r.inserts, hand: args.hand_edits });
+        const c = u.changes, h = u.hand;
+        out.changes = {
+          same: c.same, added: few(c.added), removed: few(c.removed), moved: few(c.moved), swapped: few(c.swapped), reshaped: reshaped.length ? reshaped : undefined,
+          none: !c.added.length && !c.removed.length && !c.moved.length && !c.swapped.length && !reshaped.length ? true : undefined,
+        };
+        if (h && (h.moved.length || h.erased.length || h.added.length || h.overridden.length)) {
+          out.kept_edits = {
+            moved_by_hand: few(h.moved), erased_by_hand: few(h.erased), added_by_hand: few(h.added), model_won: few(h.overridden),
+            note: 'edits made in the drawing on pieces the model did not change are kept (hand_edits: "discard" puts the model back); model_won: moved by hand, but the model moved or removed them too',
+          };
+        }
+        const others = (views ?? []).filter((v) => v.tool === tool && v.entities > 0 && v.id !== old?.id);
+        if (others.length) out.other_sets = others.map((v) => v.id);
+      }
+    }
+    if (args.dry_run) return done({ dry_run: true, drawn: 0 });
+    if (u && old && !u.insert.length && !u.erase.length && out.changes.none && !args.replace) return done({ drawn: 0, view: { id: old.id }, next: 'the model and the drawing agree: nothing was drawn' });
+
+    const styles = withStyles({}).layer_styles;
+    // a first insert keeps the blocks the drawing has; an update brings the kinds whose shape changed (or is not known) up to the model
+    const again = (b) => args.replace || (!!u && was[b.name] !== codes[b.name]);
+    const d = await sendNow('define_blocks', { blocks: r.blocks.map((b) => ({ ...b, replace: again(b), layer_styles: styles })) });
+    // blocks kept as they were though the file has another shape (or one nobody recorded)
+    const known = (name) => (views ?? []).some((v) => v.tool === tool && v.extra?.shapes?.[name] === codes[name]);
+    const kept = (d?.kept ?? []).filter((n) => !known(n));
+    if (ctx) {
+      ctx.args = keptArgs(tool, a);
+      ctx.extra.pieces = packPieces(r.inserts);
+      const stale = new Set(kept);
+      ctx.extra.shapes = Object.fromEntries(Object.entries(codes).filter(([n]) => !stale.has(n)));
+      if (u) {
+        ctx.pieces = true;
+        ctx.adopt = old ? [] : u.keep;
+      }
+    }
+    const w = await sendNow('draw_entities', { entities: u ? u.insert : r.inserts, ...(u?.erase.length ? { erase: u.erase } : {}), layer_styles: styles });
+    return done({
+      to_update: outdated('furniture_schedule'), drawn: w.count, erased: u ? w.erased ?? 0 : undefined, bounds: w.bounds ?? undefined, defined: d?.defined?.length ?? 0,
+      kept: kept.length ? { count: kept.length, names: kept.slice(0, 40), note: 'blocks already in the drawing and kept as they were: pass replace: true to redefine them, or another prefix' } : undefined,
+    });
+  });
 });
 
 server.registerTool('transform_entities', {
@@ -2130,7 +2278,8 @@ server.registerTool('screenshot', {
     'Render the drawing to an image Claude sees (off-screen: the user\'s view is not changed), white background like a plot. ' +
     'view=extents (default) frames all of model space, window/handles frame that area, current = exactly what the user sees, ' +
     'or a direction (top, front, iso...) for 3D. space=current renders the active layout instead of model space. Use after ' +
-    'every larger edit and compare with the source image. save_path also writes the PNG to a file (an image export, up to ' +
+    'every larger edit and compare with the source image. Masks (wipeouts under labels and tags) are not shown: lines seen ' +
+    'through a label here are hidden on screen and in export_pdf. save_path also writes the PNG to a file (an image export, up to ' +
     '4096 px with max_size).',
   inputSchema: {
     view: opt(ViewName).describe('Default: extents (or the window/handles area)'),
@@ -3008,7 +3157,11 @@ const STRUCT_DOC =
   'mark, ratio: 0.25} (support bars over ratio x span), stirrup {d, end: 100, mid: 200, zone: 0.25, mark}, axes: labels, ' +
   'name, count: identical members} with sections 1-1 / 2-2; kind=footing: pad footing section {B, L, H, edge (sloped ' +
   'when < H), cover: 50, lean: 100, depth (bottom below ±0.000), ground, mesh {d, spacing, mark}, column {b, top, bars ' +
-  '{d, n, mark}, ties {d, spacing, mark}}, name, count}.';
+  '{d, n, mark}, ties {d, spacing, mark}}, name, count}; kind=strip: section of a strip footing (móng băng) {name: "MB1", B, ' +
+  'flange: its thickness, b, H: the rib with the flange, depth, ground, mesh {d, spacing} (cross bars), dist {d, spacing}, ' +
+  'bottom {n, d}, top {n, d}, stirrup {d, support, span, legs: 2|4}, side {n, d}, column {b}}; kind=raft: a ribbed raft (móng bè) ' +
+  'at one of its ribs, the same with name: "SM1", top_mesh and no B; kind=foundation: every footing structural_calc designed ' +
+  '(pads, strips, the raft at its ribs), side by side, no sizes needed.';
 
 server.registerTool('draw_structure_detail', {
   description:
@@ -3019,19 +3172,23 @@ server.registerTool('draw_structure_detail', {
     'bar schedule rows (length, count) for rebar_schedule; schedule=true also draws the table next to the detail. ' +
     `Warns when bars in one row do not fit the clear spacing.\n${STRUCT_DOC}`,
   inputSchema: {
-    kind: z.enum(['section', 'beam', 'footing']),
+    kind: z.enum(['section', 'beam', 'footing', 'strip', 'raft', 'foundation']),
     at: opt(Point), scale: opt(z.number().positive()), schedule: z.boolean().default(false),
     b: opt(z.number()), h: opt(z.number()), cover: opt(z.number()), groups: opt(Specs), stirrup: opt(z.union([Obj, z.null()])), label: opt(Str),
     spans: opt(jsonish(z.array(z.number()))), support: opt(z.number()), bottom: opt(Obj), top: opt(Obj), extra_top: opt(z.union([Obj, z.null()])),
     axes: opt(jsonish(z.array(z.union([z.string(), z.number()])))), name: opt(Str), count: opt(z.number().int()),
     B: opt(z.number()), L: opt(z.number()), H: opt(z.number()), edge: opt(z.number()), lean: opt(z.number()), depth: opt(z.number()),
     ground: opt(z.number()), mesh: opt(Obj), column: opt(Obj), title: opt(Str), language: opt(Lang),
+    flange: opt(z.number()).describe('strip, raft: thickness of the flange or plate'), dist: opt(Obj).describe('strip: distribution bars {d, spacing}'),
+    top_mesh: opt(Obj).describe('raft: the top mesh {d, spacing}'), side: opt(Obj).describe('strip, raft: side bars of the rib {n, d}'), plan: opt(Obj),
     dry_run: z.boolean().default(false).describe('List the sizes/bars it would assume and the schedule rows, without drawing'),
   },
   annotations: EDIT,
 }, ({ dry_run, ...args }) => exclusive(async () => {
   const sc = args.scale ?? (args.kind === 'section' ? 20 : 25);
-  const detail = (p) => engine('draw_structure_detail', () => (args.kind === 'section' ? rcSection(p) : args.kind === 'beam' ? beamDetail(p) : footingDetail(p)));
+  if (args.kind === 'foundation') return foundationDetails({ ...args, dry_run }, sc);
+  const detail = (p) => engine('draw_structure_detail', () => (args.kind === 'section' ? rcSection(p) : args.kind === 'beam' ? beamDetail(p)
+    : args.kind === 'strip' || args.kind === 'raft' ? stripDetail({ language, ...p, raft: args.kind === 'raft' }) : footingDetail(p)));
   if (dry_run) {
     const r = detail({ ...args, scale: sc, at: [0, 0] });
     return dryRun(r.assumed, { kind: args.kind, schedule_rows: r.schedule, warnings: r.warnings?.length ? r.warnings : undefined });
@@ -3055,12 +3212,60 @@ server.registerTool('draw_structure_detail', {
   });
 }));
 
-function scheduleTable(sched, at, sc, lang) {
+/**
+ * The calculation a drawing of the structural set is made from: the last structural_calc of this plan, else one run now
+ * with its defaults (its assumed values then go into the result, to be confirmed as those of structural_calc are). Kept
+ * apart from lastCalc: only structural_calc itself changes what the framing plans and the beam schedule draw.
+ */
+let defaultCalc = null;
+async function calcOf(spec, tool, lang) {
+  const key = specKey(spec);
+  if (lastCalc?.key === key) return { R: lastCalc.R, assumed: [] };
+  if (defaultCalc?.key === key && defaultCalc.lang === lang) return { R: defaultCalc.R, assumed: defaultCalc.R.assumed };
+  const floors = engine(tool, () => floorsOf(spec)), rooms = {};
+  for (let k = 1; k < floors.length; k++) rooms[k] = await roomOutlines(floors[k].spec, tool).catch(() => ({}));
+  const R = engine(tool, () => structuralCalc({ spec, rooms, lang }));
+  defaultCalc = { key, lang, R };
+  return { R, assumed: R.assumed };
+}
+
+/** The details of every footing the calculation designed (pads, strips, the raft at its ribs), side by side. */
+async function foundationDetails(args, sc) {
+  const tool = 'draw_structure_detail', spec = planFor(args, tool), lang = args.language ?? language;
+  const { R, assumed } = await calcOf(spec, tool, lang);
+  const side = (list) => Math.min(...(list.length ? list : [220]));
+  const pads = R.footings.filter((f) => f.count).map((f) => {
+    const cols = R.columns.filter((c) => c.foot?.mark === f.mark), c = cols[0];
+    return { name: f.mark, pad: true, p: { name: f.mark, B: f.B, L: f.L, H: f.H, depth: R.depth, ground: R.ground, count: f.count, language: lang, mesh: { d: f.mesh.d, spacing: f.mesh.spacing, mark: `${f.mark}-1+${f.mark}-2` }, column: { b: side(cols.map((x) => x.size[0])), cover: R.cover, bars: { n: c?.bars.n ?? 4, d: c?.bars.d ?? 16, mark: `${c?.mark ?? 'C1'}-1` }, ties: { d: 6, spacing: 150, mark: `${c?.mark ?? 'C1'}-2` } } } };
+  });
+  const deep = detailsOf(R.foundation.design, { depth: R.depth, ground: R.ground, column: side(R.columns.filter((c) => c.base).map((c) => c.size[0])), lang }).map((p) => ({ name: p.name, p }));
+  const all = [...pads, ...deep];
+  if (args.dry_run) return dryRun(assumed, { kind: 'foundation', details: all.map((x) => x.name), foundation: R.foundation.type });
+  const { at, info } = await freeSpot(args.at, sc), ents = [];
+  let x = 0;
+  for (const d of all) {
+    const r = engine(tool, () => (d.pad ? footingDetail : stripDetail)({ ...d.p, scale: sc, at: [0, 0] })), b = entityBounds(r.entities);
+    ents.push(...r.entities.map((e) => shiftEntity(e, [x - b.min[0], 0])));
+    x += b.max[0] - b.min[0] + 25 * sc;
+  }
+  const res = await drawView(placeAt(ents, at), sc, info, args.language);
+  return text({ kind: 'foundation', foundation: R.foundation.type, details: all.map((d) => d.name), scale: `1:${sc}`, assumed: assumedOrNone(assumed), count: res.count, bounds: res.bounds });
+}
+
+/** The columns of a bar schedule (mm on paper); MEMBERS of an English one needs more than SỐ CK. */
+const scheduleWidths = (sched, shape) => [24, shape, 12, 24, 20, (sched.drawn ?? sched.table)[0]?.includes('MEMBERS') ? 21 : 12, 22, 20, 22];
+
+function scheduleTable(sched, at, sc, lang, shape = 16) {
   return {
     type: 'table', at, title: lang === 'en' ? 'BAR SCHEDULE' : 'BẢNG THỐNG KÊ CỐT THÉP', rows: sched.drawn ?? sched.table,
-    decimal_separator: lang === 'en' ? undefined : ',', height: 2.5 * sc, row_height: 7 * sc, col_widths: [24, 16, 12, 24, 20, 12, 22, 20, 22].map((w) => w * sc),
+    decimal_separator: lang === 'en' ? undefined : ',', height: 2.5 * sc, row_height: 7 * sc, col_widths: scheduleWidths(sched, shape).map((w) => w * sc),
     layer: 'S-ANNO-TEXT', style: TEXT_STYLE,
   };
+}
+/** How tall AutoCAD makes that table: rows grow with the lines their text takes. */
+function scheduleHeight(sched, sc, shape = 16) {
+  const h = 2.5 * sc, lines = (r) => Math.max(...r.map((c, i) => Math.ceil(textWidth(String(c ?? ''), h) / ((scheduleWidths(sched, shape)[i] - 2) * sc))), 1);
+  return (sched.drawn ?? sched.table).reduce((s, r) => s + Math.max(7 * sc, lines(r) * 1.7 * h + 1.5 * sc), 7.5 * sc);
 }
 
 server.registerTool('rebar_schedule', {
@@ -3407,11 +3612,11 @@ server.registerTool('draw_structure_plan', {
     'Structural framing plan of one slab (mặt bằng kết cấu dầm sàn) from the plan of draw_plan, for the structural set (its own ' +
     'drawing: new_drawing first): beams along the load-bearing walls of the floor below (walls of 150 mm and more; thinner ' +
     'partitions stand on the slab), named per slab (D2.1, D2.2 ... for the slab of floor 2, DM.1 ... for the roof) with b x h and ' +
-    'their count, columns at the wall nodes, the slab thickness, lowered slabs (wet rooms, balconies -50) hatched, stair ' +
+    'their count, columns at the wall nodes and where the plan draws its own (columns, grid_columns: with beams to the next column or wall in line; under 150 mm they are decoration), the slab thickness, lowered slabs (wet rooms, balconies -50) hatched, stair ' +
     'openings crossed, grids with bubbles and dimensions, title "MẶT BẰNG KẾT CẤU SÀN <floor> (+level)". Sizes are ' +
     'preliminary (h = span/12 rounded up to 50, 300-700; b = wall thickness) and reported as assumed: the structural engineer ' +
     'designs them; give beam {b, h} and column {size} to use theirs. After structural_calc of the same plan the columns ' +
-    '(marks C1, C2 ... with a legend) and the pad footings (M1, M2 ...) are those it designed; column {sizes: [{at, size, ' +
+    '(marks C1, C2 ... with a legend) and the foundation (pads M1, M2 ..., strips MB1 ..., or a ribbed raft BE with its ribs SM1 ...) are those it designed; column {sizes: [{at, size, ' +
     'mark}]} and footing {sizes: [{at, B, L, mark}]} give them by hand. Cantilever balconies are outlined and hatched ' +
     '(BC), columns planted on a beam are marked, a beam that ends on another beam rests on it. The beams are remembered ' +
     'for draw_beam_schedule.',
@@ -3419,7 +3624,7 @@ server.registerTool('draw_structure_plan', {
     floor: opt(z.union([Str, z.number().int().positive()])).describe('The slab: floor number from 2 or name (its floor slab), "roof" (over the top floor; default for a one-floor plan), or "foundation" (pad footings under the columns, ground beams GM under the ground floor walls)'),
     footing: opt(Obj).describe('Foundation plan: {B, L, depth} of the pad footings M1 (default 1200 x 1200, depth heights.foundation.depth or 1500), or {sizes: [{at, B, L, mark}]}; default after structural_calc: the pads it designed'),
     scale: z.number().positive().default(100), slab: opt(z.number().positive()), prefix: opt(Str),
-    beam: opt(Obj).describe('{b, h, min_wall: 150}'), column: opt(Obj).describe('{size: [b, h]} or {sizes: [{at, size, mark}]}; default after structural_calc: the columns it designed'),
+    beam: opt(Obj).describe('{b, h, min_wall: 150}'), column: opt(Obj).describe('{size: [b, h]} or {sizes: [{at, size, mark}]}, given: false leaves out the columns of the plan; default after structural_calc: the columns it designed'),
     at: opt(Point), plan: opt(Obj), language: opt(Lang),
     dry_run: z.boolean().default(false).describe('List the beams, columns and sizes it would assume, without drawing'),
   },
@@ -3465,17 +3670,18 @@ server.registerTool('draw_structure_plan', {
   const r = engine('draw_structure_plan', () => framingPlan({
     spec: below.spec, level, slab, name, prefix: args.prefix ?? prefix, scale: sc, beam: args.beam ?? (found ? { h: 400 } : {}),
     column: args.column ?? (calc ? { sizes: calc.design.columns } : {}), rooms, lang,
-    foundation: found ? { depth: spec.heights?.foundation?.depth ?? 1500, ...(args.footing ?? (calc ? { sizes: calc.design.footings } : {})) } : null,
+    foundation: found ? { depth: spec.heights?.foundation?.depth ?? 1500, ...(args.footing ?? (calc ? { sizes: calc.design.footings, ...(calc.design.foundation ?? {}) } : {})) } : null,
     balconies: roomsSpec?.balconies ?? [],
     planted: calc ? calc.columns.filter((c) => c.on === name).map((c) => ({ at: c.at, size: c.size })) : [],
   }));
   const beams = r.beams.map((b) => ({ name: b.name, size: `${b.b}x${b.h}`, count: b.count, spans: b.spans }));
-  if (args.dry_run) return dryRun(r.assumed, { slab: name, level, beams, columns: r.columns, footings: r.footings.length ? r.footings : undefined });
+  const loose = r.loose.length ? [`no beam reaches the columns at ${r.loose.map((p) => `[${p.map(Math.round).join(', ')}]`).join(', ')}: they are left out of the frame (no column or wall in line with them within 15 m)`] : undefined;
+  if (args.dry_run) return dryRun(r.assumed, { warnings: loose, slab: name, level, beams, columns: r.columns, footings: r.footings.length ? r.footings : undefined });
   structBeams.set(name, r.beams);
   const { at, info } = await freeSpot(args.at, sc);
   const res = await drawView(placeAt(r.entities, at), sc, info, args.language);
   return text({
-    slab: name, level, beams, columns: r.columns, footings: r.footings.length ? r.footings : undefined, sizes: calc ? 'structural_calc' : undefined,
+    warnings: loose, slab: name, level, beams, columns: r.columns, footings: r.footings.length ? r.footings : undefined, sizes: calc ? 'structural_calc' : undefined,
     notes: r.notes?.length ? r.notes : undefined, assumed: assumedOrNone(r.assumed), count: res.count, bounds: res.bounds,
   });
 }));
@@ -3503,6 +3709,84 @@ server.registerTool('draw_beam_schedule', {
   return text({ beams: beams.length, assumed: assumedOrNone(r.assumed), count: res.count, bounds: res.bounds });
 }));
 
+/** The strips or the raft of a calculation, for a result: sizes, ground pressure, bars. */
+function foundationOut(R) {
+  const D = R.foundation?.design;
+  if (!D) return undefined;
+  const m = (x) => `Ø${x.d}a${x.spacing}`, rib = (t) => ({ mark: t.mark, count: t.count, rib: `${t.b}x${t.H}`, top: t.rib ? `${t.rib.top.n}Ø${t.rib.top.d}` : undefined, bottom: t.rib ? `${t.rib.bottom.n}Ø${t.rib.bottom.d}` : undefined, stirrups: t.rib ? `Ø${t.rib.stirrup.d}a${t.rib.stirrup.support}/a${t.rib.stirrup.span}${t.rib.stirrup.legs === 4 ? ', 4 legs' : ''}` : undefined, ok: t.ok });
+  return {
+    type: D.type, soil: R.soil,
+    ...(D.type === 'strip' ? { direction: D.dir, types: D.types.map((t) => ({ ...rib(t), B: t.B, flange: t.hf, flange_bars: m(t.mesh) })), strips: D.strips.map((s) => ({ mark: s.mark, columns: s.cols, length: Math.round(s.L * 1000), pressure: s.p, edge_pressure: s.pMax })) }
+      : { raft: { size: `${D.raft.B}x${D.raft.L}x${D.raft.hf}`, pressure: D.raft.p, edge_pressure: D.raft.pMax, bottom: m(D.raft.bottom), top_x: m(D.raft.topX), top_y: m(D.raft.topY), ok: D.raft.ok }, ribs: D.types.map(rib) }),
+  };
+}
+
+server.registerTool('draw_slab_rebar_plan', {
+  description:
+    'Slab reinforcement plan (mặt bằng bố trí thép sàn) of one slab with the bars structural_calc designed: over the beams and ' +
+    'columns of the slab, one bar per panel and layer with its hooks, mark, diameter, spacing and length - bottom bars both ' +
+    'ways (S2-1, S2-2), top bars over the beams between panels (S2-3) and over the edge beams (S2-4), a quarter of the short ' +
+    'span each side, balcony bars (BC2-1 ...) - and how far each set reaches; the bars stop at the stair openings. Beside it ' +
+    'the bar table of the slab and the notes. The marks, spacings and counts are those of draw_quantity_schedule. Uses the ' +
+    'last structural_calc of this plan, else runs it with its defaults (listed in assumed). Preliminary: the structural ' +
+    'engineer checks and signs it.',
+  inputSchema: {
+    floor: z.union([Str, z.number().int().positive()]).describe('The slab: floor number from 2 or name (its floor slab), or "roof"'),
+    scale: z.number().positive().default(100), schedule: z.boolean().default(true).describe('The bar table of the slab beside the plan'), notes: NotesArg,
+    title: opt(Str), at: opt(Point), plan: opt(Obj), language: opt(Lang),
+    dry_run: z.boolean().default(false).describe('List the bars and what the calculation assumes, without drawing'),
+  },
+  annotations: EDIT,
+}, (args) => exclusive(async () => {
+  const tool = 'draw_slab_rebar_plan', spec = planFor(args, tool), lang = args.language ?? language, sc = args.scale;
+  const { R, assumed } = await calcOf(spec, tool, lang);
+  const S = slabOf(R, args.floor), names = R.slabs.filter((x) => x.kind !== 'foundation').map((x) => x.name);
+  if (!S) throw new Error(`${tool}: no slab ${args.floor} (slabs: ${names.join(', ')}; or the floor number from 2, "roof")`);
+  const r = engine(tool, () => slabRebarPlan({ R, S, spec, scale: sc, lang, title: args.title }));
+  const rows = r.sched?.rows.map((x) => `${x.mark}: Ø${x.d}, ${x.total} x ${x.length} = ${x.weight_kg} kg`);
+  if (args.dry_run) return dryRun(assumed, { slab: S.name, level: S.level, bars: rows, total_kg: r.sched?.total_kg });
+  const ents = [...r.entities], x = r.plan.max[0] + 10 * sc;
+  let y = r.plan.max[1];
+  if (args.schedule && r.sched) {
+    ents.push(scheduleTable(r.sched, [x, y], sc, lang, 68));
+    y -= scheduleHeight(r.sched, sc, 68) + 10 * sc;
+  }
+  const lines = args.notes === false ? null : Array.isArray(args.notes) ? args.notes : slabRebarNotes(R, S, lang);
+  if (lines?.length) ents.push(...notesBlock(lines, [x, y], sc, lang, 150));
+  const { at, info } = await freeSpot(args.at, sc);
+  const res = await drawView(placeAt(ents, at), sc, info, args.language);
+  return text({ slab: S.name, level: S.level, bars: rows, total_kg: r.sched?.total_kg, to_update: outdated('draw_quantity_schedule'), assumed: assumedOrNone(assumed), count: res.count, bounds: res.bounds });
+}));
+
+server.registerTool('draw_column_schedule', {
+  description:
+    'Column schedule (bảng thống kê cột) of the structural set, with the columns structural_calc designed: a section per mark ' +
+    '(bars, ties, sizes), the table of the columns (number, grid positions, section, what they stand on, levels, bars, ties, ' +
+    'load N, steel of one column), and their elevations (chi tiết cột, elevations: false leaves them out): storeys with the ' +
+    'beams that meet the column, bars lapped 40d over every floor, ties, levels and heights. Marks and lengths are those of ' +
+    'draw_quantity_schedule. Uses the last structural_calc of this plan, else runs it with its defaults (listed in assumed). ' +
+    'Preliminary: the structural engineer checks and signs it.',
+  inputSchema: {
+    scale: z.number().positive().default(25), elevations: z.boolean().default(true), elevation_scale: z.number().positive().default(50), per_row: z.number().int().positive().default(4),
+    at: opt(Point), plan: opt(Obj), language: opt(Lang), dry_run: z.boolean().default(false),
+  },
+  annotations: EDIT,
+}, (args) => exclusive(async () => {
+  const tool = 'draw_column_schedule', spec = planFor(args, tool), lang = args.language ?? language;
+  const { R, assumed } = await calcOf(spec, tool, lang);
+  const r = engine(tool, () => columnSchedule({ R, scale: args.scale, lang, perRow: args.per_row }));
+  const columns = r.types.map((t) => ({ mark: t.id, count: t.count, size: t.size.join('x'), bars: `${t.bars.n}Ø${t.bars.d}`, at: t.names, from: t.bottom, to: t.top, N: t.N, steel_kg: t.kg })), warnings = r.warnings.length ? r.warnings : undefined;
+  if (args.dry_run) return dryRun(assumed, { columns, warnings });
+  const { at, info } = await freeSpot(args.at, args.scale);
+  const res = await drawView(placeAt(r.entities, at), args.scale, info, args.language), out = { columns, warnings, assumed: assumedOrNone(assumed), count: res.count, bounds: res.bounds };
+  if (args.elevations) {
+    const e = engine(tool, () => columnElevations({ R, scale: args.elevation_scale, lang })), spot = await freeSpot(undefined, args.elevation_scale);
+    const res2 = await drawView(placeAt(e.entities, spot.at), args.elevation_scale, spot.info, args.language);
+    Object.assign(out, { count: res.count + res2.count, elevations: { scale: `1:${args.elevation_scale}`, bounds: res2.bounds } });
+  }
+  return text(out);
+}));
+
 server.registerTool('structural_calc', {
   description:
     'Preliminary structural calculation (bảng tính kết cấu sơ bộ) of the frame of the plan of draw_plan, for the structural ' +
@@ -3513,7 +3797,8 @@ server.registerTool('structural_calc', {
     'at the supports and midspan; shear and reactions from the loads really carried, a beam on a beam and a planted column ' +
     'as point loads); column loads down to the footings; the columns sized for their load (220x220, 220x300, 300x300 ... ' +
     'with φ by l0/h), the pad footings sized for the soil pressure (side, thickness by punching, mesh by bending, at most ' +
-    'four types; a note when they overlap: strip footings or a raft), the slabs (two-way by Marcus, one-way strips), the ' +
+    'four types; where they overlap or take over half of the plan the warnings say so: call again with footing {type: "auto"} for ' +
+    'strip footings along the house, or a ribbed raft where strips do not fit), the slabs (two-way by Marcus, one-way strips), the ' +
     'stairs and the cantilever balconies. Drawn as a sheet of tables (materials, slab loads, floor build-up, beams, slabs, ' +
     'columns and footings, assumptions) ' +
     'with the sign-off (người tính, kiểm tra, chủ trì kết cấu: name, licence No., signature, date) and the note that a ' +
@@ -3526,7 +3811,7 @@ server.registerTool('structural_calc', {
     concrete: z.enum(Object.keys(CONCRETE)).default('B20'), steel: z.enum(Object.keys(STEEL)).default('CB300-V'),
     stirrup_steel: z.enum(Object.keys(STEEL)).default('CB240-T'), cover: z.number().positive().default(25),
     soil_pressure: z.number().positive().default(100).describe('Bearing pressure R at the footing bottom, kPa (from the site investigation)'),
-    footing: opt(Obj).describe('{B, L}: the least size of the pad footings, mm'), column: opt(Obj).describe('{size: [b, h], bars: {n, d}}: the first size tried'),
+    footing: opt(Obj).describe('{type: "pad" (default) | "strip" (móng băng) | "raft" (móng bè có sườn) | "auto" (pads while they fit, else strips, else a raft)}; pads: {B, L} the least size; strips and raft: {direction: x | y (the way the strips run), overhang: 300 past the end columns, B: least width, b, H: rib, flange: thickness}, mm'), column: opt(Obj).describe('{size: [b, h], bars: {n, d}}: the first size tried'),
     draw: z.boolean().default(true), csv_path: opt(Str), csv_format: z.enum(['comma', 'semicolon']).default('semicolon'),
     xlsx_path: opt(Str).describe('Excel workbook with live formulas: the inputs (materials, loads, soil, sections, bars, q) in yellow cells, the design calculated from them'),
     scale: z.number().positive().default(50), at: opt(Point), plan: opt(Obj), language: opt(Lang), dry_run: z.boolean().default(false),
@@ -3549,10 +3834,11 @@ server.registerTool('structural_calc', {
   })));
   const columns = R.columns.map((c) => ({
     name: c.name, N: c.N, mark: c.mark, size: `${c.size[0]}x${c.size[1]}`, bars: `${c.bars.n}Ø${c.bars.d}`, capacity: c.cap, ok: c.colOk,
-    footing: c.foot ? `${c.foot.mark} ${c.foot.B}x${c.foot.L}x${c.foot.H}` : undefined, footing_ok: c.foot ? c.footOk : undefined,
+    footing: c.foot ? `${c.foot.mark} ${c.foot.B}x${c.foot.L}x${c.foot.H}` : c.base ? c.base.mark : undefined, footing_ok: c.foot || c.base ? c.footOk : undefined,
   }));
-  const summary = { beams, columns, footings: R.footings, design: R.design, warnings: R.warnings, assumed: assumedOrNone(R.assumed) };
-  if (args.dry_run) return dryRun(R.assumed, { beams, columns, footings: R.footings, warnings: R.warnings });
+  const foundation = foundationOut(R);
+  const summary = { beams, columns, footings: R.footings, foundation, design: { columns: R.design.columns, footings: R.design.footings }, warnings: R.warnings, assumed: assumedOrNone(R.assumed) };
+  if (args.dry_run) return dryRun(R.assumed, { beams, columns, footings: R.footings, foundation, warnings: R.warnings });
   lastCalc = { key: specKey(spec), R };
   // the beam schedule draws the designed bars from now on
   for (const S of R.slabs) {
@@ -4796,6 +5082,122 @@ server.registerTool('material_schedule', {
   return text(out);
 }));
 
+/** The text of a bill given as a CSV file. */
+async function billText(file, tool) {
+  try {
+    return await fs.readFile(path.resolve(String(file)), 'utf8');
+  } catch (e) {
+    throw new Error(`${tool}: compare_with.csv_path: cannot read ${file} (${e.code ?? e.message})`);
+  }
+}
+/** A path with its extension, its folder made. */
+async function outFile(file, ext) {
+  const out = path.resolve(file.toLowerCase().endsWith(ext) ? file : `${file}${ext}`);
+  await fs.mkdir(path.dirname(out), { recursive: true });
+  return out;
+}
+
+server.registerTool('furniture_schedule', {
+  description:
+    'Furniture schedule (bảng thống kê nội thất) counted from the blocks of the drawing: one row per kind of piece (name and ' +
+    'size) with a code, its symbol, size WxDxH and count. Counts what insert_plan_symbols and draw_furniture_plan drew and any ' +
+    'other insert on the furniture, joinery, sanitary and equipment layers (A-FURN, A-FURN-*, A-FLOR-CASE, A-FLOR-FIXT, A-EQPM); ' +
+    'layers, block_names, views, window narrow it, exclude [names, wildcards] leaves blocks out. Codes: the one in the name ' +
+    'of a piece ("FN-01 Desk"; several kinds with one code become FN-01.1, FN-01.2), else the next number of FN furniture, ' +
+    'JN joinery, SN sanitary, EQ equipment; they stay the same when the schedule is made again. names {block or name: name} ' +
+    'names the pieces the model left without a name, codes {block or name: code} sets codes. tags: true writes the codes ' +
+    'on the plan, clear of its texts (three or more of a kind side by side share a tag "FN-02 x8"). compare_with checks the counts against another bill (BOQ), by code, else by name: {rows: ' +
+    '[{code, name, qty}] | csv_path, qty_column, tolerance (%, default 0)}: both counts, the difference, and what only one of ' +
+    'the two has. csv_path; xlsx_path: a workbook with unit prices to fill in and the amounts as formulas. After ' +
+    'insert_plan_symbols with update: true call this with update: true. material_schedule is for the finishes of a plan drawn by draw_plan.',
+  inputSchema: {
+    layers: opt(jsonish(z.array(Str))).describe('Layer names (wildcards) to count instead of the furniture layers'),
+    block_names: opt(jsonish(z.array(Str))).describe('Only blocks of these names (wildcards), on any layer unless layers is given'),
+    exclude: opt(jsonish(z.array(Str))).describe('Block names or piece names (wildcards) to leave out'),
+    views: opt(jsonish(z.array(Str))).describe('Only what these views drew (list_views)'), window: opt(Window).describe('[[x1,y1],[x2,y2]]: only pieces that lie in it'),
+    names: opt(jsonish(z.record(Str, Str))), codes: opt(jsonish(z.record(Str, Str))), name: opt(Str).describe('Name of this schedule, to keep several apart (a floor, a zone)'),
+    tags: z.boolean().default(false), draw: z.boolean().default(true), at: opt(Point), scale: z.number().positive().default(50), title: opt(Str),
+    compare_with: opt(jsonish(Obj)), csv_path: opt(Str), csv_format: z.enum(['comma', 'semicolon']).default('semicolon'), xlsx_path: opt(Str), language: opt(Lang),
+  },
+  annotations: EDIT,
+}, (args) => exclusive(async () => {
+  const tool = 'furniture_schedule';
+  const lang = args.language ?? language;
+  const ctx = viewStore.getStore();
+  if (args.views && !(await bridgeAtLeast(sendNow, '1.9.0'))) throw new Error(`${tool}: views needs the bridge 1.9.0 or later in AutoCAD: run install_autocad_bridge, then restart AutoCAD`);
+  const wild = (p) => new RegExp(`^${String(p).replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'i');
+  const lib = await sendNow('list_blocks', {});
+  const descriptions = new Map((lib.blocks || []).map((b) => [String(b.name).toUpperCase(), b.description ?? '']));
+  let live = await insertsOf({ ...(args.block_names ? { block_names: args.block_names } : {}), ...(args.layers ? { layers: args.layers } : {}), ...(args.views ? { views: args.views } : {}), ...(args.window ? { window: args.window, window_mode: 'inside' } : {}) });
+  // tags, door marks and other drawing symbols are no furniture; the furniture of draw_furniture_plan is (MCP_NT_)
+  live = live.filter((e) => !/^(MCP_(?!NT_)|[_*])/i.test(e.name));
+  const passed = {};
+  if (!args.layers && !args.block_names && !args.views) {
+    live = live.filter((e) => {
+      if (furnitureGroup(e.layer) || String(e.view ?? '').startsWith('insert_plan_symbols')) return true;
+      // a piece with its size written (WxDxH) on a layer of another name: say so instead of leaving it out in silence
+      if (readDescription(descriptions.get(String(e.name).toUpperCase())).size?.length === 3) passed[e.layer] = (passed[e.layer] ?? 0) + 1;
+      return false;
+    });
+  }
+  if (args.exclude?.length) {
+    const ex = args.exclude.map(wild);
+    live = live.filter((e) => !ex.some((p) => p.test(e.name) || p.test(descriptions.get(String(e.name).toUpperCase()) ?? '')));
+  }
+  if (!live.length) return text({ rows: [], pieces: 0, note: 'no furniture block was found: insert_plan_symbols or draw_furniture_plan draws them; layers or block_names name the blocks of a drawing made by others (list_blocks)' });
+  const last = (ctx?.views ?? []).filter((v) => v.tool === tool && v.extra?.codes).sort((a, b) => String(b.time).localeCompare(String(a.time)));
+  const old = ctx?.old ?? null;
+  const names = { ...(old?.args?.names ?? {}), ...(args.names ?? {}) }, codes = { ...(old?.args?.codes ?? {}), ...(args.codes ?? {}) };
+  const S = engine(tool, () => furnitureSchedule({ inserts: live, descriptions, names, codes, before: old?.extra?.codes ?? last[0]?.extra?.codes ?? {}, lang }));
+  const xrefs = (lib.blocks || []).filter((b) => b.xref);
+  if (xrefs.length) S.warnings.push(`${xrefs.length} external references are not counted (${xrefs.slice(0, 5).map((b) => b.name).join(', ')}): open them to count their furniture`);
+  if (Object.keys(passed).length) S.warnings.push(`not counted, on other layers: ${Object.entries(passed).map(([l, n]) => `${l} (${n})`).join(', ')}: name them in layers together with the furniture layers if they are furniture`);
+  const out = { kinds: S.rows.length, pieces: S.total, rows: S.rows.map(({ blocks, layers, named, ...r }) => ({ ...r, blocks: blocks.map((b) => (blocks.length > 1 ? `${b.name} (${b.count})` : b.name)) })), warnings: S.warnings.length ? S.warnings : undefined };
+  if (args.compare_with) {
+    const cw = args.compare_with;
+    const csv = cw.csv_path ? await billText(cw.csv_path, tool) : null;
+    out.comparison = engine(tool, () => compareSchedule(S.rows, { rows: cw.rows ?? null, csv, qty_column: cw.qty_column ?? null }, cw.tolerance ?? 0));
+  }
+  const T = furnitureTable(S.rows, S.total, lang);
+  if (args.draw || args.tags) {
+    if (ctx) {
+      ctx.extra.codes = S.codes;
+      ctx.args = { ...ctx.args, ...(Object.keys(names).length ? { names } : {}), ...(Object.keys(codes).length ? { codes } : {}) };
+    }
+    const sc = args.scale;
+    let ents = [];
+    if (args.tags) {
+      const P = pieceTags(S.pieces, sc, { hard: await textsThere(S.pieces.flatMap((p) => (p.insert.bounds ? [p.insert.bounds.min, p.insert.bounds.max] : [])), 30 * sc) });
+      ents = P.entities;
+      out.tags = { drawn: P.tags, ...(P.together ? { pieces_sharing_a_tag: P.together } : {}), ...(Object.keys(P.left_out).length ? { left_out: P.left_out, note: 'no room without lying on a text or another tag: a smaller scale number (scale: 25) or window for a part of the plan' } : {}) };
+    }
+    let info = null;
+    if (args.draw) {
+      const spot = await freeSpot(args.at, sc);
+      info = spot.info;
+      ents.push({
+        type: 'table', at: spot.at, title: args.title ?? (lang === 'en' ? 'FURNITURE SCHEDULE' : 'BẢNG THỐNG KÊ NỘI THẤT'), rows: T.drawn, decimal_separator: lang === 'en' ? undefined : ',',
+        height: 2.5 * sc, row_height: 9 * sc, col_widths: T.widths.map((w) => w * sc), layer: ROLE.text, style: TEXT_STYLE,
+      });
+      out.at = spot.at;
+    } else info = await sendNow('drawing_info', {});
+    const res = await drawView(ents, sc, info, lang);
+    out.bounds = res.bounds;
+  }
+  if (args.csv_path) {
+    const sep = args.csv_format === 'semicolon' ? ';' : ',';
+    const file = await outFile(args.csv_path, '.csv');
+    await fs.writeFile(file, BOM + T.csv.map((r) => r.map((c) => csvCell(c, sep)).join(sep)).join('\r\n') + '\r\n', 'utf8');
+    out.csv = file;
+  }
+  if (args.xlsx_path) {
+    const file = await outFile(args.xlsx_path, '.xlsx');
+    await fs.writeFile(file, xlsxBook([scheduleSheet(S.rows, lang)]));
+    out.xlsx = file;
+  }
+  return text(out);
+}));
+
 // ---------------------------------------------------------------- electrical and plumbing sets (điện, cấp thoát nước)
 
 /** The lights of a floor by the ceiling rules of the interior set (the lighting layout of draw_ceiling_plan). */
@@ -4861,7 +5263,8 @@ async function electricalModel(args, tool) {
   D.floors.forEach((F, k) => {
     F.polys = floors[k].rooms;
   });
-  mepCache.elec = { key, D };
+  // rooms that could not be measured (no answer from AutoCAD): asked again the next time
+  if (floors.some((f) => Object.keys(f.rooms).length)) mepCache.elec = { key, D };
   return D;
 }
 
@@ -4893,12 +5296,27 @@ async function plumbingModel(args, tool) {
 
 /** Boxes of the drawn devices or fixtures (room names keep clear of them). */
 const pointBoxes = (pts, half) => pts.map((p) => [p[0] - half, p[1] - half, p[0] + half, p[1] + half]);
+/** The boxes of the texts that stand on a part of the drawing (points, margin): labels keep off them. Not those of the view being replaced. */
+async function textsThere(points, m) {
+  if (!points.length) return [];
+  const lo = [0, 1].map((i) => Math.min(...points.map((p) => p[i])) - m), hi = [0, 1].map((i) => Math.max(...points.map((p) => p[i])) + m);
+  const old = viewStore.getStore()?.old?.id, out = [];
+  for (let offset = 0; ; offset += 2000) {
+    const q = await sendNow('query_entities', { types: ['TEXT', 'MTEXT'], window: [lo, hi], detail: true, limit: 2000, offset });
+    const list = q.entities || [];
+    // a text no view drew has no view: it stays, also when nothing is replaced
+    for (const e of list) if (e.bounds && !(old && e.view === old)) out.push(Object.assign([e.bounds.min[0], e.bounds.min[1], e.bounds.max[0], e.bounds.max[1]], { label: true }));
+    if (list.length < 2000) return out;
+  }
+}
+/** The place of a legend and its notes where the call puts them (legend_at): the labels of the plan keep off it. */
+const legendBox = (args, sc) => (args.legend_at && (args.legend || args.notes !== false) ? [Object.assign([args.legend_at[0] - 3 * sc, args.legend_at[1] - 190 * sc, args.legend_at[0] + 85 * sc, args.legend_at[1] + 6 * sc], { label: true })] : []);
 const textBoxes = (ents) => [
   ...ents.filter((e) => e.type === 'text').map((e) => {
     const w = textWidth(e.text, e.height), h = e.height;
     const x0 = /right/.test(e.align ?? '') ? e.at[0] - w : /center/.test(e.align ?? '') ? e.at[0] - w / 2 : e.at[0];
     const y0 = /^middle/.test(e.align ?? '') ? e.at[1] - h / 2 : e.at[1];
-    return [x0, y0, x0 + w, y0 + h];
+    return Object.assign([x0, y0, x0 + w, y0 + h], { label: true });
   }),
   // tags and symbols that know their extent (door and window tags, grid bubbles, door swings)
   ...ents.filter((e) => e.type === 'block' && Array.isArray(e.box)).map((e) => e.box),
@@ -4982,7 +5400,7 @@ function roomNames(spec, polys, busy, offset, sc, planEnts = []) {
     const box = [p[0] - size[0] / 2, p[1] - size[1] / 2, p[0] + size[0] / 2, p[1] + size[1] / 2];
     taken.push(box);
     entities.push({ type: 'text', text: name, at: [Math.round(p[0] + offset[0]), Math.round(p[1] + offset[1])], height: h, align: 'middle_center', layer: ROLE.room_tag, style: TEXT_STYLE });
-    boxes.push([box[0] + offset[0], box[1] + offset[1], box[2] + offset[0], box[3] + offset[1]]);
+    boxes.push(Object.assign([box[0] + offset[0], box[1] + offset[1], box[2] + offset[0], box[3] + offset[1]], { label: true }));
   }
   return { entities, boxes };
 }
@@ -5139,6 +5557,498 @@ server.registerTool('electrical_calc', {
     out.bounds = res.bounds;
   }
   return text(out);
+}));
+
+// ---------------------------------------------------------------- cable trays, conduit, wires and data cables
+
+const TraySpecs = {
+  trays: opt(Specs).describe('[{system: "power" | "data", path: [[x, y], [x, y]...] (centre line), width: 100, height: 100, level: bottom over the finished floor, cover: true, id}]: trays of one system join where an end meets another tray (tee, corner) or where they cross'),
+  boards: opt(Specs).describe('[{id, system, at: [x, y], top: height of its top}]: the distribution board and the data rack the cables start from (default: the start of the first tray of each system)'),
+  circuits: opt(Specs).describe('[{id, kind: light | switch | socket | ac | equipment | data | tv, points: [[x, y] | {at, height, cables, rotation}] or blocks: [names of the device blocks in the drawing, wildcards] with window and layers, cable: "3x2.5" (single-core wires) or "Cat6", height, max_points, conduit: size, board}]'),
+  options: opt(jsonish(Obj)).describe('Over the defaults: ceiling, slab (soffit), support 1500, edge 300, rod "M10", conduit_min 20, conduit_fill 0.4, tray_fill 0.4, piece 2500, stick 2920, clamp 1000, separation 300, board_top, tail_board, tail_rack, waste {tray, conduit, wire, data}...'),
+};
+
+/** The circuits with the points of those that name device blocks read from the drawing. */
+async function circuitPoints(circuits, tool) {
+  const out = [];
+  for (const [i, c] of (circuits ?? []).entries()) {
+    if (!c?.blocks) {
+      out.push(c);
+      continue;
+    }
+    if (c.points) throw new Error(`${tool}: circuits[${i}]: give points or blocks, not both`);
+    const names = Array.isArray(c.blocks) ? c.blocks : [c.blocks];
+    // not the symbols a tray plan drew itself on a copy of the plan
+    const found = (await insertsOf({ block_names: names, ...(c.layers ? { layers: c.layers } : {}), ...(c.window ? { window: c.window } : {}) })).filter((e) => !String(e.view ?? '').startsWith('draw_cable_tray_plan'));
+    if (!found.length) throw new Error(`${tool}: circuits[${i}]: no block ${names.join(', ')} ${c.window ? 'in that window' : 'in the drawing'} (list_blocks names them)`);
+    const { blocks, layers, window, ...rest } = c;
+    out.push({ ...rest, points: found.map((e) => [e.at[0], e.at[1]]) });
+  }
+  return out;
+}
+/** The trays, boards, circuits and options of a call; with update, those it does not give stay as they were drawn. */
+async function traySpecsOf(tool, args) {
+  let old = null;
+  const ctx = viewStore.getStore();
+  if (ctx) old = ctx.old;
+  else if (args.update) old = viewToReplace(parseViews(await sendNow('view_list', {})).views, tool, viewId(tool, args), args.update);
+  const was = old?.args ?? {};
+  const out = {
+    trays: args.trays ?? was.trays ?? [], boards: args.boards ?? was.boards ?? [], circuits: args.circuits ?? was.circuits ?? [],
+    options: { ...(was.options ?? {}), ...(args.options ?? {}), ...(was.options?.waste || args.options?.waste ? { waste: { ...(was.options?.waste ?? {}), ...(args.options?.waste ?? {}) } } : {}) },
+  };
+  if (ctx) ctx.args = { ...ctx.args, ...out };
+  return out;
+}
+/** What a design is, for the result of a tool. */
+const traySummary = (D) => ({
+  trays: D.trays.map((t) => ({ id: t.id, system: t.system, size: `${t.width}x${t.height}`, level: t.level, length_m: Math.round(t.length / 100) / 10, supports: t.supports.length, cables: t.cables || undefined, fill_percent: t.area ? Math.round(t.fill * 1000) / 10 : undefined })),
+  circuits: D.runs.length ? D.runs.map((r) => ({ id: r.id, kind: r.kind, board: r.board.id, points: r.points.length, cable: r.cable.text, conduit: [...new Set(r.edges.map((e) => `D${e.D}`))].sort().join(', ') || undefined, cable_m: Math.round(r.length / 100) / 10 })) : undefined,
+  warnings: D.warnings.length ? D.warnings : undefined,
+});
+
+server.registerTool('draw_cable_tray_plan', {
+  description:
+    'Cable tray and conduit plan (mặt bằng máng cáp, ống luồn dây, điện nhẹ): power and data trays at their real width, open ' +
+    'where they join, with their supports; every circuit leaves the tray where it passes nearest and reaches its lights, ' +
+    'sockets, air conditioners or data outlets in conduit at right angles, with junction boxes; labels, legend, notes. ' +
+    'Points are given, or read from the device blocks of the drawing (circuits: blocks). A long list of points is divided ' +
+    'into circuits (12 lights, 8 sockets, 6 data outlets per run unless max_points). Works out the conduit sizes from their ' +
+    'fill, the fill of the trays, and warns of full trays, trays that cross at one height, power and data side by side ' +
+    'under 300 mm, trays under the ceiling or with no room to open. on "drawing" (default): over the plan that is there, ' +
+    'coordinates of the drawing; on "copy": on a copy of the plan of draw_plan beside it, coordinates of that plan. ' +
+    'With update: true the trays, boards, circuits and options not given stay as they were drawn. ' +
+    'cable_tray_schedule makes the bill from this plan. Heights, sizes and wires not given are listed in assumed. ' +
+    'Preliminary: beams, ducts and walls in the way are not seen; an electrical engineer checks it.',
+  inputSchema: {
+    ...TraySpecs, on: z.enum(['drawing', 'copy']).default('drawing'), name: opt(Str).describe('Name of this plan, to keep several apart (a floor, a zone)'),
+    floor: FloorArg, scale: z.number().positive().default(100), supports: z.boolean().default(true),
+    legend: z.boolean().default(true), legend_at: opt(Point), notes: NotesArg, title: opt(Str), offset: opt(Point), plan: opt(Obj), language: opt(Lang),
+    dry_run: z.boolean().default(false).describe('List the trays, circuits and what it assumes, without drawing'),
+  },
+  annotations: EDIT,
+}, (args) => exclusive(async () => {
+  const tool = 'draw_cable_tray_plan';
+  const lg = langOf(args), sc = args.scale, copy = args.on === 'copy';
+  const given = await traySpecsOf(tool, args);
+  if (copy && given.circuits.some((c) => c?.blocks)) throw new Error(`${tool}: circuits with blocks read the drawing: use on: "drawing", or give their points`);
+  const circuits = await circuitPoints(given.circuits, tool);
+  const D = engine(tool, () => trayDesign({ ...given, circuits, lang: lg }));
+  const summary = traySummary(D);
+  if (args.dry_run) return dryRun(D.assumed, summary);
+  const lines = args.notes === false ? null : Array.isArray(args.notes) ? args.notes : trayNotes(D);
+  if (copy) {
+    const { spec, label, offset: from } = floorFor(args, tool);
+    // the outlines of the rooms, for their names; a plan drawn elsewhere has none here
+    const polys = await roomOutlines(spec, tool, from).catch(() => ({}));
+    turnFromWalls(D, (spec.walls ?? []).flatMap((w) => (w.closed ? [...w.points, w.points[0]] : w.points).slice(1).map((b, i) => ({ a: w.points[i], b, t: w.thickness ?? 200 }))));
+    const base = await planCopy(tool, spec, args, sc, mepCopy());
+    const drawn = engine(tool, () => trayPlan(D, { scale: sc, supports: args.supports, symbols: true }));
+    const names = roomNames(spec, polys, drawnBoxes(drawn.entities.filter((e) => e.type !== 'text'), [0, 0], sc), base.offset, sc, base.ents);
+    const spot = args.legend_at ?? [base.bounds.max[0] + 15 * sc, base.bounds.max[1]];
+    const p = engine(tool, () => trayPlan(D, { offset: base.offset, scale: sc, supports: args.supports, symbols: true, legendAt: args.legend ? spot : null, hard: [...textBoxes(base.ents), ...names.boxes, ...wallBoxes(polys, base.offset), ...stairBoxes(spec, base.offset)], limit: planLimit(base, sc) }));
+    const extra = [...names.entities, ...p.entities];
+    if (lines) extra.push(...notesBlock(lines, [spot[0], p.legendBottom != null ? p.legendBottom - 6 * sc : spot[1]], sc, lg));
+    sheetTitle(base, args.title ?? `${lg === 'en' ? 'CABLE TRAY AND CONDUIT PLAN' : 'MẶT BẰNG MÁNG CÁP, ỐNG LUỒN DÂY'}${label}`, sc, extra);
+    const res = await drawPlanCopy(base, extra, sc, lg);
+    return text({ offset: base.offset, ...summary, to_update: outdated('cable_tray_schedule'), assumed: assumedOrNone(D.assumed), count: res.count, bounds: res.bounds });
+  }
+  // over the plan of the drawing: the labels keep off the texts that are there (not off those of the view it replaces)
+  const hard = [...legendBox(args, sc), ...await textsThere([...D.trays.flatMap((t) => t.path), ...D.runs.flatMap((r) => r.points.map((p) => p.at))], 20 * sc)];
+  const { at, info } = await freeSpot(args.legend_at, sc);
+  const p = engine(tool, () => trayPlan(D, { scale: sc, supports: args.supports, legendAt: args.legend ? at : null, hard }));
+  const extra = [...p.entities];
+  if (lines) extra.push(...notesBlock(lines, [at[0], p.legendBottom != null ? p.legendBottom - 6 * sc : at[1]], sc, lg));
+  const res = await drawView(extra, sc, info, lg);
+  return text({ ...summary, to_update: outdated('cable_tray_schedule'), legend_at: args.legend || lines ? at : undefined, assumed: assumedOrNone(D.assumed), count: res.count, bounds: res.bounds });
+}));
+
+server.registerTool('cable_tray_schedule', {
+  description:
+    'Bill of quantities of cable trays, conduit and wiring (bảng khối lượng máng cáp, giá đỡ, ống luồn, dây dẫn, cáp mạng) from ' +
+    'the plan of draw_cable_tray_plan (read from the drawing; view names one of several; or give trays, boards, circuits as ' +
+    'there): trays by size with elbows, tees, crosses, reducers, end caps, joint plates and bonding jumpers; brackets, ' +
+    'threaded rods cut from bars, anchors, nuts; rigid conduit by size (level runs + drops), elbows, couplers, clamps, ' +
+    'flexible conduit to the lights, junction boxes; wires by section and core (L, N, E), connectors, lugs; data cables ' +
+    'measured outlet by outlet to the rack, jacks, patch panels. Each row: the net quantity, the waste, what to order in ' +
+    'whole bars, coils and boxes, and how it is made up. Draws the bill and the table of circuits; csv_path; xlsx_path: a ' +
+    'live workbook (quantities, waste and pack sizes in yellow). The lights, sockets and boards themselves are in electrical_calc.',
+  inputSchema: {
+    ...TraySpecs, view: opt(Str).describe('The view of draw_cable_tray_plan to take off (list_views); default the newest'), name: opt(Str).describe('Name of the plan and of this bill, when there are several'),
+    draw: z.boolean().default(true), scale: z.number().positive().default(50), at: opt(Point), title: opt(Str),
+    csv_path: opt(Str), csv_format: z.enum(['comma', 'semicolon']).default('semicolon'), xlsx_path: opt(Str), language: opt(Lang),
+    dry_run: z.boolean().default(false),
+  },
+  annotations: EDIT,
+}, (args) => exclusive(async () => {
+  const tool = 'cable_tray_schedule';
+  const lg = langOf(args), en = lg === 'en';
+  let src = args, from = null;
+  if (!args.trays?.length) {
+    const views = (viewStore.getStore()?.views ?? parseViews(await sendNow('view_list', {})).views).filter((v) => v.tool === 'draw_cable_tray_plan' && v.entities > 0)
+      .filter((v) => (args.view ? v.id === args.view : args.name ? v.args?.name === args.name : true)).sort((a, b) => String(b.time).localeCompare(String(a.time)));
+    if (!views.length) throw new Error(`${tool}: ${args.view || args.name ? 'no such cable tray plan in this drawing (list_views)' : 'no cable tray plan in this drawing: draw it with draw_cable_tray_plan, or give trays'}`);
+    from = views[0];
+    src = { trays: from.args.trays, boards: args.boards ?? from.args.boards, circuits: args.circuits ?? from.args.circuits, options: { ...(from.args.options ?? {}), ...(args.options ?? {}) } };
+  }
+  const circuits = await circuitPoints(src.circuits, tool);
+  const D = engine(tool, () => trayDesign({ trays: src.trays, boards: src.boards ?? [], circuits, options: src.options ?? {}, lang: lg }));
+  const Q = trayQuantities(D);
+  const out = {
+    plan_view: from?.id, quantities: Q.rows.filter((r) => !r.head).map((r) => `${r.stt}. ${r.item}: ${r.q} ${r.unit} -> ${r.order} ${r.order_unit}`),
+    assumed: assumedOrNone(D.assumed), warnings: D.warnings.length ? D.warnings : undefined,
+  };
+  // the values of a plan that is drawn were confirmed with it
+  if (args.dry_run) {
+    const { assumed, ...rest } = out;
+    return dryRun(from ? [] : D.assumed, from ? { ...rest, assumed_in_plan: assumed } : rest);
+  }
+  const tables = [trayTable(Q, lg), ...(D.runs.length ? [circuitTable(D)] : [])];
+  const title = args.title ?? (en ? 'CABLE TRAYS, CONDUIT AND WIRING - BILL OF QUANTITIES' : 'BẢNG KHỐI LƯỢNG MÁNG CÁP, ỐNG LUỒN, DÂY DẪN');
+  const warning = en ? 'Preliminary bill for estimating: an electrical engineer checks it against the site before ordering.' : 'Khối lượng sơ bộ để dự toán: kỹ sư điện kiểm tra theo hiện trường trước khi đặt hàng.';
+  if (args.csv_path) {
+    const file = await outFile(args.csv_path, '.csv');
+    await fs.writeFile(file, tablesCsv(`${title}. ${warning}`, tables, args.csv_format === 'comma' ? ',' : ';'), 'utf8');
+    out.csv = file;
+  }
+  if (args.xlsx_path) {
+    const file = await outFile(args.xlsx_path, '.xlsx');
+    await fs.writeFile(file, xlsxBook([traySheet(Q, lg)]));
+    out.xlsx = file;
+  }
+  if (args.draw) {
+    const sc = args.scale;
+    const { at, info } = await freeSpot(args.at, sc);
+    const sheet = calcSheetOf({ title, warning, left: [tables[0]], right: tables.slice(1), scale: sc, lang: lg, layer: ROLE.elec_text });
+    const res = await drawView(placeAt(sheet.entities, at), sc, info, lg);
+    out.count = res.count;
+    out.bounds = res.bounds;
+  }
+  return text(out);
+}));
+
+// ---------------------------------------------------------------- air conditioning, ventilation, fire protection
+
+const outlined = (rooms) => (rooms ?? []).some((r) => r?.points || r?.handle);
+/** The arguments of a call; with update, those it does not give stay as they were drawn (options one by one). */
+async function asDrawn(tool, args, keys) {
+  const ctx = viewStore.getStore();
+  const old = ctx ? ctx.old : args.update ? viewToReplace(parseViews(await sendNow('view_list', {})).views, tool, viewId(tool, args), args.update) : null;
+  const was = old?.args ?? {}, out = {};
+  for (const k of keys) if ((args[k] ?? was[k]) !== undefined) out[k] = args[k] ?? was[k];
+  if (was.options || args.options) out.options = { ...(was.options ?? {}), ...(args.options ?? {}) };
+  if (ctx) ctx.args = { ...ctx.args, ...out };
+  return { ...args, ...out };
+}
+/** The rooms of a call given as outlines: points, or the handle of a closed polyline of the drawing. */
+async function outlinedRooms(rooms, tool) {
+  const handles = rooms.map((r) => r?.handle).filter(Boolean).map(String);
+  const q = handles.length ? await sendNow('query_entities', { handles, limit: handles.length, detail: true }) : { entities: [] };
+  return rooms.map((r, i) => {
+    if (!r?.name) throw new Error(`${tool}: rooms[${i}]: give its name (its use follows from it: WC, bếp, phòng họp, office...)`);
+    const e = r.handle ? (q.entities || []).find((x) => String(x.handle).toUpperCase() === String(r.handle).toUpperCase()) : null;
+    if (r.handle && !Array.isArray(e?.points)) throw new Error(`${tool}: rooms[${i}] ${r.name}: ${r.handle} is not a closed polyline of this drawing`);
+    const poly = cleanPoly((r.points ?? e?.points ?? []).map((p) => [Number(p[0]), Number(p[1])]));
+    if (poly.length < 3) throw new Error(`${tool}: rooms[${i}] ${r.name}: give points [[x, y], ...] or the handle of its outline (rooms of the plan of draw_plan need neither, but then none of the rooms may have them)`);
+    const { points, handle, ...rest } = r;
+    return { ...rest, name: String(r.name), poly };
+  });
+}
+/** The floors a service plan is designed on: the rooms given as outlines, or those of the plan of draw_plan with its doors, lights and wall units. */
+async function serviceFloors(args, tool) {
+  if (outlined(args.rooms)) {
+    const rooms = await outlinedRooms(args.rooms, tool);
+    return [{ name: args.name ?? '', index: 0, given: true, rooms, polys: Object.fromEntries(rooms.map((r) => [r.name, r.poly])), M: null, spec: null, doors: [], roomDoors: rooms.filter((r) => r.door).map((r) => ({ room: r.name, at: r.door })), wall: [], fans: [], hobs: [], lights: [], stairs: [], height: args.height ?? 3300, ground: args.ground ?? false }];
+  }
+  const E = await electricalModel({ plan: args.plan, items: args.items, floor: args.floor, language: args.language, spacing: 1200 }, tool);
+  const spec = planFor(args, tool);
+  const list = Array.isArray(spec.floors) && spec.floors.length ? engine(tool, () => floorsOf(spec)) : [{ spec, name: '', height: spec.heights?.top }];
+  // no room at all: say why (no AutoCAD to measure them in, no point of a room inside the walls)
+  if (!E.floors.some((F) => Object.keys(F.polys).length)) await roomOutlines(list[0].spec, tool);
+  const extra = new Map((args.rooms ?? []).map((r) => [String(r?.name), r]));
+  const known = new Set(E.floors.flatMap((F) => Object.keys(F.polys)));
+  for (const n of extra.keys()) if (!known.has(n)) throw new Error(`${tool}: rooms: no room "${n}" in the plan (rooms: ${[...known].join(', ')}); a room of a drawing by others needs points or handle`);
+  const top = E.floors.at(-1), roof = (top?.level ?? 0) + (top?.height ?? 3300);
+  const floors = E.floors.map((F, k) => {
+    // the names that stand in one space (a hall and its open stair, living and dining): each its part of it
+    const f = list[k], M = planModel(f.spec), at = new Map((f.spec.rooms ?? []).map((r) => [String(r.name), r.at]));
+    const S = shareSpaces(Object.entries(F.polys).map(([name, poly]) => ({ name, poly, at: at.get(name) ?? poly[0], stair: (extra.get(name)?.kind ?? fireKind(name)) === 'stair' })), stairBoxes(f.spec, [0, 0]));
+    const doors = floorDoors(M, f.spec, Object.fromEntries(S.rooms.map((r) => [r.name, r.poly]))), of = (...kinds) => F.devices.filter((d) => kinds.includes(d.kind));
+    return {
+      name: F.name, index: k, polys: F.polys, M, spec: f.spec, doors, height: args.height ?? F.height, ground: k === 0, rise: roof - F.level,
+      rooms: S.rooms.map(({ at: _at, stair: _stair, ...r }) => ({ ...(extra.get(r.name) ?? {}), ...r })), shared: S.shared, feet: stairFeet(f.spec),
+      roomDoors: [...doors].sort((a, b) => b.width - a.width).flatMap((d) => Object.keys(d.sides).map((room) => ({ room, at: d.mid }))),
+      wall: of('ac').map((d) => ({ room: d.room, at: d.at, rot: d.rot, btu: d.btu })), fans: of('fan').map((d) => ({ room: d.room, at: d.at })),
+      hobs: of('hob').map((d) => ({ room: d.room, at: [d.at[0] + 300 * Math.cos((d.rot * Math.PI) / 180), d.at[1] + 300 * Math.sin((d.rot * Math.PI) / 180)] })),
+      lights: of('downlight', 'ceiling_lamp', 'pendant', 'fan').map((d) => ({ at: d.at })),
+      stairs: stairBoxes(f.spec, [0, 0]).map(([x0, y0, x1, y1]) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]),
+    };
+  }).filter((f) => f.rooms.length);
+  for (const f of floors) f.riserFloor = floors[1];
+  return floors;
+}
+/** Where the U stairs of a floor open: the middle of the side both flights start and end at, and the way out of it. */
+const stairFeet = (spec) => [...(spec.stairs || []), ...(spec.stairs_below || [])].filter((st) => st.type === 'u' && Array.isArray(st.region)).map((st) => {
+  const [[xa, ya], [xb, yb]] = st.region, x = [Math.min(xa, xb), Math.max(xa, xb)], y = [Math.min(ya, yb), Math.max(ya, yb)], m = [(x[0] + x[1]) / 2, (y[0] + y[1]) / 2];
+  return { up: { at: [m[0], y[0]], out: [0, -1] }, down: { at: [m[0], y[1]], out: [0, 1] }, right: { at: [x[0], m[1]], out: [-1, 0] }, left: { at: [x[1], m[1]], out: [1, 0] } }[st.direction ?? 'up'];
+}).filter(Boolean);
+/** The rooms of one space, for the list of what was assumed. */
+const sharedNotes = (f, lg) => (f.shared ?? []).map((s) => {
+  const en = lg === 'en', rest = s.names.filter((n) => n !== s.stair).join(', ');
+  return { item: s.names.join(', '), value: s.joined ? (en ? 'one space, taken as one room' : 'chung một không gian, tính là một phòng') : s.stair ? `${en ? `one space: ${s.stair} is the well of the stair, ${rest} the rest` : `chung một không gian: ${s.stair} là ô thang, ${rest} là phần còn lại`}${s.names.length > 2 ? (en ? ', shared out between the names' : ', chia ở giữa các tên phòng') : ''}` : en ? 'one space, shared out halfway between the names' : 'chung một không gian, chia ở giữa các tên phòng' };
+});
+const floorOf = (floors, args, tool) => {
+  if (args.floor === undefined || floors[0]?.given) {
+    if (floors.length > 1) throw new Error(`${tool}: the building has floors (${floors.map((f) => f.name).join(', ')}): give floor (its name or number).`);
+    if (!floors.length) throw new Error(`${tool}: the plan has no rooms closed by walls`);
+    return floors[0];
+  }
+  const f = floors.find((x) => x.name === String(args.floor) || String(x.index + 1) === String(args.floor));
+  if (!f) throw new Error(`${tool}: no floor ${args.floor} with rooms (floors: ${floors.map((x) => x.name).join(', ')})`);
+  return f;
+};
+// the ceiling of the last air conditioning design of a floor: detectors keep off its grilles
+const airOn = new Map();
+const airKey = (f) => (f.given ? `rooms:${f.name}:${JSON.stringify(f.rooms[0]?.poly)}` : `plan:${f.name}:${f.rooms.length}`);
+function airDesign(f, a, lg, tool) {
+  const o = a.options ?? {};
+  const options = o.outdoor === 'roof' && !o.riser?.roof && f.rise ? { ...o, riser: { ...(o.riser ?? {}), roof: f.rise } } : o;
+  const D = engine(tool, () => hvacDesign({ name: f.name, rooms: f.rooms, M: f.M, wall: f.wall, fans: f.fans, hobs: f.hobs, doors: f.roomDoors, stairs: f.stairs, units: a.units ?? [], ducts: a.ducts ?? [], outside: a.outside, drains: a.drains, height: f.height, options, lang: lg }));
+  D.assumed.push(...sharedNotes(f, lg));
+  airOn.set(airKey(f), [...D.terminals.filter((t) => ['diffuser', 'grille', 'return'].includes(t.kind)).map((t) => ({ at: t.at })), ...D.units.filter((u) => u.type === 'cassette').map((u) => ({ at: u.at }))]);
+  return D;
+}
+async function fireOf(f, a, lg, tool, needs) {
+  const seen = a.avoid_blocks?.length ? (await insertsOf({ block_names: a.avoid_blocks })).map((e) => ({ at: [e.at[0], e.at[1]] })) : [];
+  const design = (x, options, exits) => engine(tool, () => fireDesign({ name: x.name, rooms: x.rooms, doors: x.doors, exits, stairs: x.stairs, feet: x.feet, lights: [...x.lights, ...seen, ...(a.avoid ?? []).map((p) => ({ at: p }))], grilles: airOn.get(airKey(x)) ?? [], ground: x === f ? a.ground ?? f.ground : x.ground, sprinklers: a.sprinklers ?? needs?.sprinkler !== false, height: x.height, options, lang: lg }));
+  // one riser through the building: where the floor over the ground floor has it, if that is inside a room here
+  const options = { ...(a.options ?? {}) }, up = f.riserFloor;
+  if (!options.riser && up && up !== f) {
+    const r = design(up, options, null).riser;
+    if (r && f.rooms.some((q) => inside(r, q.poly) && !isOutdoor(q.kind ?? roomKind(q.name)))) options.riser = r;
+  }
+  const D = design(f, options, a.exits ?? null);
+  D.assumed.push(...sharedNotes(f, lg));
+  return D;
+}
+/** What the regulation asks for, from the use given and the building (storeys, area, height of the plan where not given). */
+function needsOf(args, floors, tool) {
+  if (!args.occupancy) return null;
+  const whole = !floors[0]?.given;
+  const area = args.area ?? (whole ? floors.reduce((s, f) => s + f.rooms.reduce((t, r) => t + Math.abs(polyArea(r.poly)) / 1e6, 0), 0) : null);
+  const storeys = args.storeys ?? (whole ? floors.length : null), height = args.building_height ?? (whole ? floors.reduce((s, f) => s + (f.height ?? 0), 0) / 1000 : null);
+  return { occupancy: args.occupancy, storeys, area_m2: area === null ? null : Math.round(area), height_m: height, ...engine(tool, () => fireNeeds({ occupancy: args.occupancy, storeys, area, height })) };
+}
+const needsText = (n) => (n ? { basis: `QCVN 10:2025/BCA, from published summaries: check the original. ${n.occupancy}, ${n.storeys ?? '?'} storeys, ${n.area_m2 ?? '?'} m², ${n.height_m ?? '?'} m`, ...Object.fromEntries(['alarm', 'sprinkler', 'hose'].map((k) => [k, n[k] === true ? 'required' : n[k] === false ? 'not required' : 'not known: look it up'])) } : undefined);
+
+/** Draws a service plan: on a copy of the plan of draw_plan beside it, or over the rooms of a drawing by others. */
+async function drawService(tool, args, f, { plan, notes, title, assumed, summary, layer, schedule }) {
+  const lg = langOf(args), sc = args.scale;
+  const lines = args.notes === false ? null : Array.isArray(args.notes) ? args.notes : notes;
+  if (!f.given) {
+    const base = await planCopy(tool, f.spec, args, sc, mepCopy());
+    const first = engine(tool, () => plan({ offset: base.offset, scale: sc }));
+    const names = roomNames(f.spec, { ...f.polys, ...Object.fromEntries(f.rooms.map((r) => [r.name, r.poly])) }, drawnBoxes(first.entities.filter((e) => e.type !== 'text'), base.offset, sc), base.offset, sc, base.ents);
+    const spot = args.legend_at ?? [base.bounds.max[0] + 15 * sc, base.bounds.max[1]];
+    const p = engine(tool, () => plan({ offset: base.offset, scale: sc, legendAt: args.legend ? spot : null, hard: [...textBoxes(base.ents), ...names.boxes, ...wallBoxes(f.polys, base.offset), ...stairBoxes(f.spec, base.offset)], limit: planLimit(base, sc) }));
+    const extra = [...names.entities, ...p.entities];
+    if (lines) extra.push(...notesBlock(lines, [spot[0], p.legendBottom != null ? p.legendBottom - 6 * sc : spot[1]], sc, lg));
+    sheetTitle(base, args.title ?? `${title}${f.name ? ` ${f.name}` : ''}`, sc, extra);
+    const res = await drawPlanCopy(base, extra, sc, lg);
+    return text({ offset: base.offset, ...summary, to_update: outdated(schedule), assumed: assumedOrNone(assumed), count: res.count, bounds: res.bounds });
+  }
+  const hard = [...await textsThere(f.rooms.flatMap((r) => r.poly), 20 * sc), ...wallBoxes(f.polys, [0, 0]), ...legendBox(args, sc)];
+  const { at, info } = await freeSpot(args.legend_at, sc);
+  const p = engine(tool, () => plan({ scale: sc, legendAt: args.legend ? at : null, hard }));
+  const extra = [...p.entities];
+  if (lines) extra.push(...notesBlock(lines, [at[0], p.legendBottom != null ? p.legendBottom - 6 * sc : at[1]], sc, lg));
+  const res = await drawView(extra, sc, info, lg);
+  return text({ ...summary, to_update: outdated(schedule), legend_at: args.legend || lines ? at : undefined, assumed: assumedOrNone(assumed), count: res.count, bounds: res.bounds });
+}
+/** The floors of a bill with the arguments each was drawn with: the plans drawn in this drawing, else the call itself. */
+async function drawnFloors(tool, planTool, args, keys) {
+  const own = Object.fromEntries(keys.filter((k) => args[k] !== undefined).map((k) => [k, args[k]]));
+  if (outlined(args.rooms)) return { floors: (await serviceFloors(args, tool)).map((f) => ({ f, a: args })), views: [] };
+  const views = (viewStore.getStore()?.views ?? parseViews(await sendNow('view_list', {})).views).filter((v) => v.tool === planTool && v.entities > 0)
+    .filter((v) => (args.view ? v.id === args.view : args.name ? v.args?.name === args.name : true)).sort((a, b) => String(b.time).localeCompare(String(a.time)));
+  if ((args.view || args.name) && !views.length) throw new Error(`${tool}: no such plan of ${planTool} in this drawing (list_views)`);
+  const merged = (v) => ({ ...v.args, ...own, options: { ...(v.args.options ?? {}), ...(args.options ?? {}) } });
+  const over = views.filter((v) => outlined(v.args?.rooms)), names = new Set(), floors = [];
+  for (const v of over) {
+    const n = v.args.name ?? '';
+    if (names.has(n)) continue;
+    names.add(n);
+    const a = merged(v);
+    floors.push(...(await serviceFloors(a, tool)).map((f) => ({ f, a })));
+  }
+  if (floors.length) return { floors: floors.reverse(), views: over };
+  let list = await serviceFloors(args, tool);
+  if (args.floor !== undefined) list = [floorOf(list, args, tool)];
+  const used = [], missing = [];
+  for (const f of list) {
+    const mine = views.filter((x) => x.args.floor === undefined ? list.length === 1 : x.args.floor === f.name || String(x.args.floor) === String(f.index + 1)), v = mine[0];
+    used.push(...mine);
+    if (!v) missing.push(f.name);
+    // the settings of the rooms given with the plan of that floor
+    const set = new Map((v?.args.rooms ?? []).map((r) => [String(r?.name), r]));
+    floors.push({ f: { ...f, rooms: f.rooms.map((r) => ({ ...(set.get(r.name) ?? {}), ...r })) }, a: v ? merged(v) : args });
+  }
+  return { floors, views: used, missing: used.length && missing.length ? missing : undefined };
+}
+/** Writes a bill to CSV and Excel and draws it as a sheet. */
+async function serviceBill(tool, args, out, { title, warning, tables, right, sheets, layer }) {
+  const lg = langOf(args);
+  if (args.csv_path) {
+    const file = await outFile(args.csv_path, '.csv');
+    await fs.writeFile(file, tablesCsv(`${title}. ${warning}`, [...tables, ...right], args.csv_format === 'comma' ? ',' : ';'), 'utf8');
+    out.csv = file;
+  }
+  if (args.xlsx_path) {
+    const file = await outFile(args.xlsx_path, '.xlsx');
+    await fs.writeFile(file, xlsxBook(sheets));
+    out.xlsx = file;
+  }
+  if (args.draw) {
+    const sc = args.scale;
+    const { at, info } = await freeSpot(args.at, sc);
+    const sheet = calcSheetOf({ title, warning, left: tables, right, scale: sc, lang: lg, layer });
+    const res = await drawView(placeAt(sheet.entities, at), sc, info, lg);
+    out.count = res.count;
+    out.bounds = res.bounds;
+  }
+  return text(out);
+}
+const ServicePlan = {
+  name: opt(Str).describe('Name of this plan over a drawing by others, to keep several apart (a floor, a zone)'), floor: FloorArg,
+  scale: z.number().positive().default(100), offset: opt(Point), legend: z.boolean().default(true), legend_at: opt(Point), notes: NotesArg, title: opt(Str),
+  height: opt(z.number().positive()).describe('Floor to floor height'), plan: opt(Obj), language: opt(Lang), items: ItemsArg,
+  dry_run: z.boolean().default(false).describe('List the design and what it assumes, without drawing'),
+};
+const ServiceBill = {
+  view: opt(Str).describe('The plan to take off (list_views); default the whole building, each floor as its plan was drawn'), name: opt(Str), floor: FloorArg,
+  draw: z.boolean().default(true), scale: z.number().positive().default(50), at: opt(Point), title: opt(Str), csv_path: opt(Str), csv_format: z.enum(['comma', 'semicolon']).default('semicolon'), xlsx_path: opt(Str),
+  height: opt(z.number().positive()), plan: opt(Obj), language: opt(Lang), items: ItemsArg, dry_run: z.boolean().default(false),
+};
+const HvacSpecs = {
+  rooms: opt(Specs).describe('A drawing by others: [{name, points: [[x, y]...] or handle: closed polyline, door: [x, y]}] in its coordinates, drawn over it. The plan of draw_plan: leave out, or [{name, ...}] to set some rooms. Either way: kind (bedroom, living, dining, office, meeting, shop, restaurant, classroom, hotel, server, wc, kitchen, garage, hall, stair, storage, outdoor, none), unit: wall | cassette | ducted | none, people, load (BTU/h), btu (size of a unit), fresh and exhaust (m³/h), height'),
+  units: opt(Specs).describe('Indoor units placed by hand: [{room, type: wall | cassette | ducted, btu, at: [x, y], rotation (the way it blows, degrees from +X)}]; a wall unit without rotation hangs on the wall nearest to at; the room then gets no others'),
+  ducts: opt(Specs).describe('Ducts by hand: [{system: supply | return | fresh | exhaust, path: [[x, y]...], width, height or dia, or flow (m³/h) to size it, level}]'),
+  outside: opt(jsonish(z.array(z.array(Point).length(2)))).describe('Outside walls open to the air [[[x, y], [x, y]], ...]: where outdoor units, outlets and the intake go (default: the walls of the plan with windows; without a plan all four sides)'),
+  drains: opt(jsonish(z.array(Point))).describe('Where condensate may drain (default the nearest WC or yard)'),
+  options: opt(jsonish(Obj)).describe('Over the defaults: unit auto | wall | cassette | ducted, outdoor near | row | roof | [x, y], fresh auto | true | false, exhaust, hood (m³/h), btu {kind: BTU/h.m²}, air {kind: m³/h a person}, density {kind: m² a person}, ach {wc: 10...}, v {main, branch, exhaust}, duct_height 250, ceiling, slab, slope 0.01, riser {in, out, roof}, waste {pipe, drain, duct}'),
+};
+const HVAC_KEYS = ['height', 'rooms', 'units', 'ducts', 'outside', 'drains'];
+
+server.registerTool('draw_hvac_plan', {
+  description:
+    'Air conditioning and ventilation plan of a floor (mặt bằng điều hòa, thông gió). For every room: cooling load by its use, ' +
+    'the units (wall units as in draw_electrical_plan, ceiling cassettes, or ducted units with supply duct, diffusers on ' +
+    'flexible duct and return grilles), outdoor units on the outside wall, in a row or on the roof, refrigerant pipes, ' +
+    'condensate pipes to the nearest WC or yard; extract fans of WCs and the kitchen hood with their ducts to the outside; ' +
+    'fresh air by the number of people (TCVN 5687:2024) with fan, intake louvre and sized ducts for rooms without a window or ' +
+    'under a ceiling system. Ducts at their real width with size and flow. mode all, ac or ventilation. Works on the plan of ' +
+    'draw_plan (a copy beside it) or over a drawing by others (rooms as outlines). Warns of long refrigerant runs, ducts that ' +
+    'cross or do not fit over the ceiling, an intake near an outlet. With update: true what is not given stays as it was drawn. ' +
+    'hvac_schedule makes the bill. Preliminary: an air conditioning engineer checks loads and sizes.',
+  inputSchema: { mode: z.enum(HVAC_MODES).default('all'), ...HvacSpecs, ...ServicePlan },
+  annotations: EDIT,
+}, (args) => exclusive(async () => {
+  const tool = 'draw_hvac_plan', lg = langOf(args);
+  const a = await asDrawn(tool, args, HVAC_KEYS);
+  const f = floorOf(await serviceFloors(a, tool), a, tool);
+  const D = airDesign(f, a, lg, tool), summary = { floor: f.name || undefined, ...hvacSummary(D) };
+  if (args.dry_run) return dryRun(D.assumed, summary);
+  const T = { all: ['MẶT BẰNG ĐIỀU HÒA, THÔNG GIÓ', 'AIR CONDITIONING AND VENTILATION PLAN'], ac: ['MẶT BẰNG ĐIỀU HÒA KHÔNG KHÍ', 'AIR CONDITIONING PLAN'], ventilation: ['MẶT BẰNG THÔNG GIÓ', 'VENTILATION PLAN'] };
+  return drawService(tool, a, f, { plan: (o) => hvacPlan(D, { mode: args.mode, ...o }), notes: hvacNotes(D, args.mode), title: T[args.mode][lg === 'en' ? 1 : 0], assumed: D.assumed, summary, schedule: 'hvac_schedule' });
+}));
+
+server.registerTool('hvac_schedule', {
+  description:
+    'Bill of quantities of air conditioning and ventilation (bảng khối lượng điều hòa, thông gió) from the plans of ' +
+    'draw_hvac_plan in this drawing (the whole building of draw_plan, each floor as its plan was drawn; or the plans over a ' +
+    'drawing by others, or rooms as outlines): units by ' +
+    'type and size, brackets, copper pipes by diameter with insulation, condensate pipes and fittings, ducts by size with the ' +
+    'area of sheet, insulation, elbows, tees, reducers, hangers, flexible duct, diffusers, grilles, louvres, fans. Each row: net ' +
+    'quantity, waste, what to order, how it is made up. With the tables of cooling loads and of ventilation. csv_path; ' +
+    'xlsx_path: a live workbook (quantities, waste, loads in yellow).',
+  inputSchema: { ...HvacSpecs, ...ServiceBill },
+  annotations: EDIT,
+}, (args) => exclusive(async () => {
+  const tool = 'hvac_schedule', lg = langOf(args), en = lg === 'en';
+  const { floors, views, missing } = await drawnFloors(tool, 'draw_hvac_plan', args, HVAC_KEYS);
+  const D = joinHvac(floors.map(({ f, a }) => airDesign(f, a, lg, tool)));
+  const Q = hvacQuantities(D);
+  const out = { plan_views: views.length ? views.map((v) => v.id) : undefined, counted_without_plan: missing, quantities: Q.rows.filter((r) => !r.head).map((r) => `${r.stt}. ${r.item}: ${r.q} ${r.unit} -> ${r.order} ${r.order_unit}`), assumed: assumedOrNone(D.assumed), warnings: D.warnings.length ? D.warnings : undefined };
+  if (args.dry_run) { const { assumed, ...rest } = out; return dryRun(views.length ? [] : D.assumed, views.length ? { ...rest, assumed_in_plan: assumed } : rest); }
+  const title = args.title ?? (en ? 'AIR CONDITIONING AND VENTILATION - BILL OF QUANTITIES' : 'BẢNG KHỐI LƯỢNG ĐIỀU HÒA, THÔNG GIÓ');
+  const by = en ? 'an air conditioning engineer' : 'kỹ sư điều hòa thông gió';
+  return serviceBill(tool, args, out, {
+    title, warning: en ? 'Preliminary bill for estimating: an air conditioning engineer checks it before ordering.' : 'Khối lượng sơ bộ để dự toán: kỹ sư điều hòa thông gió kiểm tra trước khi đặt hàng.',
+    tables: [trayTable(Q, lg)], right: [loadTable(D), airTable(D)], layer: ROLE.hvac_text,
+    sheets: [traySheet(Q, lg, { title, name: en ? 'Quantities' : 'Khối lượng', by }), loadSheet(D)],
+  });
+}));
+
+const FireSpecs = {
+  rooms: opt(Specs).describe('A drawing by others: [{name, points: [[x, y]...] or handle: closed polyline}] in its coordinates, drawn over it. The plan of draw_plan: leave out, or [{name, ...}] to set some rooms. Either way: kind, detector: smoke | heat | none, sprinkler: true | false'),
+  exits: opt(jsonish(z.array(z.union([Point, Obj])))).describe('The ways out of the floor [[x, y], ...]: doors to a stair or outside (default from the doors of the plan). A drawing by others needs them'),
+  ground: opt(z.boolean()).describe('This floor leads outside (default the lowest floor of the plan); the panel stands there'),
+  sprinklers: opt(z.boolean()).describe('Sprinklers in the building (default true, or what occupancy asks for)'),
+  avoid: opt(jsonish(z.array(Point))).describe('Lights and grilles on the ceiling that detectors keep off'),
+  avoid_blocks: opt(jsonish(z.array(Str))).describe('The same, read from the blocks of the drawing (names, wildcards)'),
+  occupancy: opt(z.enum(['house', 'shophouse', 'apartment', 'hotel', 'office', 'restaurant', 'shop'])).describe('Use of the building: says what QCVN 10:2025/BCA asks for'),
+  storeys: opt(z.number().int().positive()), area: opt(z.number().positive()).describe('Floor area of the building, m²'), building_height: opt(z.number().positive()).describe('Fire height, m'),
+  options: opt(jsonish(Obj)).describe('Over the defaults: hazard 1 | 2 | 3 (TCVN 7336 group), head_spacing, pressure low | high, riser [x, y], panel [x, y], hose 20000, jet 6000, call_spacing 45000, sounder_reach 20000, extinguisher_area 150, extinguisher_reach 20000, sign_spacing 25000, light_spacing 8000, heights {call, sounder, sign, light, hose, extinguisher, panel}, smoke and heat {radius, spacing, wall, clear}, ceiling'),
+};
+const FIRE_KEYS = ['height', 'rooms', 'exits', 'ground', 'sprinklers', 'avoid', 'avoid_blocks', 'occupancy', 'storeys', 'area', 'building_height'];
+
+server.registerTool('draw_fire_plan', {
+  description:
+    'Fire protection plan of a floor. mode alarm (mặt bằng báo cháy): smoke and heat detectors so that every spot of the ceiling is ' +
+    'in reach (TCVN 7568-14:2025), clear of lights and grilles, call points and sounders by the ways out, the panel or its riser, ' +
+    'the wiring. mode water (mặt bằng chữa cháy): sprinklers with branch pipes and main sized by the heads they feed ' +
+    '(TCVN 7336:2021), valve, riser, hose cabinets that reach every spot. mode escape (bình chữa cháy, chỉ dẫn thoát nạn): ' +
+    'extinguishers by area and walking distance, exit signs, direction signs, emergency lights (TCVN 13456:2022). Legend with ' +
+    'counts and heights, notes. occupancy says what QCVN 10:2025/BCA asks for (thresholds from published summaries: check the ' +
+    'original). Works on the plan of draw_plan (a copy beside it) or over a drawing by others (rooms as outlines, exits). ' +
+    'fire_schedule counts it all. A layout and a count, not a fire design: a qualified firm designs it and the police approve it.',
+  inputSchema: { mode: z.enum(FIRE_MODES).default('alarm'), ...FireSpecs, wiring: z.boolean().default(true), ...ServicePlan },
+  annotations: EDIT,
+}, (args) => exclusive(async () => {
+  const tool = 'draw_fire_plan', lg = langOf(args);
+  const a = await asDrawn(tool, args, FIRE_KEYS);
+  const floors = await serviceFloors(a, tool), f = floorOf(floors, a, tool), needs = needsOf(a, floors, tool);
+  if (args.mode === 'water' && a.sprinklers === undefined && needs?.sprinkler === false && needs?.hose === false) throw new Error(`${tool}: QCVN 10:2025/BCA (by its published summaries) asks for neither sprinklers nor hose cabinets in this ${needs.occupancy}: give sprinklers: true in every fire tool to have them all the same`);
+  const D = await fireOf(f, a, lg, tool, needs), summary = { floor: f.name || undefined, required: needsText(needs), ...fireSummary(D) }, assumed = fireAssumed(D, [args.mode]);
+  if (args.dry_run) return dryRun(assumed, summary);
+  const T = { alarm: ['MẶT BẰNG BÁO CHÁY TỰ ĐỘNG', 'FIRE ALARM PLAN'], water: ['MẶT BẰNG CHỮA CHÁY BẰNG NƯỚC', 'FIRE FIGHTING PLAN'], escape: ['MẶT BẰNG BÌNH CHỮA CHÁY, CHỈ DẪN THOÁT NẠN', 'EXTINGUISHER AND ESCAPE PLAN'] };
+  return drawService(tool, a, f, { plan: (o) => firePlan(D, { mode: args.mode, wiring: args.wiring, ...o }), notes: fireNotes(D, args.mode), title: T[args.mode][lg === 'en' ? 1 : 0], assumed, summary, schedule: 'fire_schedule' });
+}));
+
+server.registerTool('fire_schedule', {
+  description:
+    'Count of the fire protection of draw_fire_plan (bảng khối lượng báo cháy, chữa cháy): the whole building of draw_plan, each ' +
+    'floor as its plan was drawn; or the plans over a drawing by others, or rooms as outlines. Detectors, call points, sounders, panel, cable and conduit; sprinklers, steel ' +
+    'pipes by size, supports, valves, hose cabinets; extinguishers, exit signs, emergency lights; a table of the devices by room. ' +
+    'systems chooses the parts (default those drawn). csv_path; xlsx_path. For the estimate: the approved fire design decides.',
+  inputSchema: { systems: opt(jsonish(z.array(z.enum(FIRE_MODES)))), ...FireSpecs, ...ServiceBill },
+  annotations: EDIT,
+}, (args) => exclusive(async () => {
+  const tool = 'fire_schedule', lg = langOf(args), en = lg === 'en';
+  const { floors, views, missing } = await drawnFloors(tool, 'draw_fire_plan', args, FIRE_KEYS);
+  const needs = needsOf({ ...(floors[0]?.a ?? {}), ...args }, floors.map((x) => x.f), tool);
+  const D = joinFloors(await Promise.all(floors.map(({ f, a }) => fireOf(f, a, lg, tool, needs))));
+  const drawn = [...new Set(views.map((v) => v.args.mode ?? 'alarm'))];
+  const systems = args.systems ?? (drawn.length ? FIRE_MODES.filter((m) => drawn.includes(m)) : needs ? FIRE_MODES.filter((m) => m === 'escape' || (m === 'alarm' ? needs.alarm !== false : needs.sprinkler !== false || needs.hose !== false || args.sprinklers)) : FIRE_MODES);
+  const Q = fireQuantities(D, systems), taken = fireAssumed(D, systems);
+  const out = { plan_views: views.length ? views.map((v) => v.id) : undefined, counted_without_plan: missing, systems, required: needsText(needs), quantities: Q.rows.filter((r) => !r.head).map((r) => `${r.stt}. ${r.item}: ${r.q} ${r.unit} -> ${r.order} ${r.order_unit}`), assumed: assumedOrNone(taken), warnings: D.warnings.length ? D.warnings : undefined };
+  if (args.dry_run) { const { assumed, ...rest } = out; return dryRun(views.length ? [] : taken, views.length ? { ...rest, assumed_in_plan: assumed } : rest); }
+  const title = args.title ?? (en ? 'FIRE PROTECTION - BILL OF QUANTITIES' : 'BẢNG KHỐI LƯỢNG PHÒNG CHÁY CHỮA CHÁY');
+  return serviceBill(tool, args, out, {
+    title, warning: en ? 'Preliminary count for estimating: the fire design by a qualified firm, approved by the police, decides.' : 'Khối lượng sơ bộ để dự toán: lấy theo thiết kế PCCC do đơn vị đủ năng lực lập và được thẩm duyệt.',
+    tables: [trayTable(Q, lg)], right: [fireTable(D)], layer: ROLE.fire_text,
+    sheets: [traySheet(Q, lg, { title, name: en ? 'Quantities' : 'Khối lượng', by: en ? 'a qualified fire protection firm' : 'đơn vị đủ năng lực về PCCC' })],
+  });
 }));
 
 server.registerTool('draw_plumbing_plan', {

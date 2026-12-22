@@ -14,6 +14,7 @@
 import { buildModel } from './elevation.mjs';
 import { segRect, straightFlights, uStairFinish, uStairGeom } from './plan.mjs';
 import { ruleSet } from './rules.mjs';
+import { foundationBoxes } from './foundation.mjs';
 
 const TOL = 1e-4;
 const EMPTY = -1;
@@ -366,6 +367,13 @@ function geometry(R, { groundSlab = null } = {}) {
     push({ id: `LOT ${mark}@${c.name}`, kind: 'lean', group: 'lean_footing', floor: null, level: zf, mark, parts: [{ poly: box(x - B / 2 - 100, y - L / 2 - 100, x + B / 2 + 100, y + L / 2 + 100) }], z0: zf - 100, z1: zf, dims: [B + 200, L + 200, 100] });
     push({ id: `CC@${c.name}`, kind: 'stub', group: 'stub', floor: null, level: 0, mark: c.mark, column: c.name, parts: [{ poly: colBox(c) }], z0: zf + H, z1: 0, dims: [c.size[0], c.size[1], R.depth - H] });
   }
+  // strips or a raft: the plate and its ribs as footings, the lean concrete under the plate, the stubs on the ribs
+  for (const q of foundationBoxes(R.foundation?.design)) {
+    const zf = -R.depth, [x0, y0, x1, y1] = q.box;
+    push({ id: q.id, kind: 'footing', group: 'footing', floor: null, level: zf + q.z1, mark: q.mark, parts: [{ poly: box(x0, y0, x1, y1) }], z0: zf + q.z0, z1: zf + q.z1, dims: q.dims });
+    if (q.lean) push({ id: `LOT ${q.id}`, kind: 'lean', group: 'lean_footing', floor: null, level: zf, mark: q.mark, parts: [{ poly: box(x0 - 100, y0 - 100, x1 + 100, y1 + 100) }], z0: zf - 100, z1: zf, dims: [q.dims[0] + 200, q.dims[1] + 200, 100] });
+  }
+  for (const c of R.columns) if (c.base) push({ id: `CC@${c.name}`, kind: 'stub', group: 'stub', floor: null, level: 0, mark: c.mark, column: c.name, parts: [{ poly: colBox(c) }], z0: c.bottom, z1: 0, dims: [c.size[0], c.size[1], -c.bottom] });
   // columns storey by storey, from a floor level up to the next one
   const tops = R.slabs.filter((S) => S.kind !== 'foundation');
   const base = [0, ...tops.map((S) => S.level)];
@@ -395,7 +403,7 @@ function geometry(R, { groundSlab = null } = {}) {
     });
     if (g) continue;
     // the slab: its panels out to the outer face of the edge beams, the stair wells (and other openings) as holes
-    const cells = S.loads?.cells ?? [];
+    const cells = [...(S.loads?.cells ?? []), ...(S.loads?.strays ?? [])];
     if (cells.length && S.slab > 0) {
       const parts = cells.map((c) => {
         const e = (side) => (c.e?.[side] && !runsOn(c, side, cells) ? c.e[side].b / 2 : 0);
@@ -593,7 +601,8 @@ export function solidModel(R, { rules = null, lang = 'vi', earth = null, groundS
   // who takes the concrete where members meet: the order of the rule set, then deeper beams first
   const junction = RS.junction ?? ['slab', 'beam', 'column'];
   // (the slab on grade is cast last, around what stands in it: it takes nothing from the others)
-  const rank = (it) => { const c = CLASS[it.kind], i = c ? junction.indexOf(c) : -1; return i >= 0 ? i : 10 + ['footing', 'stair', 'lintel', 'lean', 'ground_slab'].indexOf(it.kind); };
+  // the ribs of strips and rafts are cast before the ground beams that run into them
+  const rank = (it) => { if (it.kind === 'footing' && R.foundation?.design) return -1; const c = CLASS[it.kind], i = c ? junction.indexOf(c) : -1; return i >= 0 ? i : 10 + ['footing', 'stair', 'lintel', 'lean', 'ground_slab'].indexOf(it.kind); };
   const items = raw.map((it, i) => ({ it, i })).sort((a, b) => rank(a.it) - rank(b.it) || (a.it.order ?? 0) - (b.it.order ?? 0) || a.i - b.i).map((x) => x.it);
   const wallsO = walls.map((it, i) => ({ it, i })).sort((a, b) => a.it.order - b.it.order || a.i - b.i).map((x) => x.it);
   const all = [...items, ...wallsO];

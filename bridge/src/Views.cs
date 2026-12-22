@@ -111,9 +111,11 @@ namespace AcadMcp
         }
 
         /// <summary>
-        /// Before a draw command draws: view {id, erase, meta, store}. With erase the entities that carry the id are
-        /// erased first (the same transaction: one Undo step); what is drawn next carries the id. Returns what goes in
-        /// the result (view: {id, erased, erased_bounds, locked}).
+        /// Before a draw command draws: view {id, erase, keep, adopt, meta, store}. With erase the entities that carry
+        /// the id are erased first (the same transaction: one Undo step); what is drawn next carries the id. keep: a
+        /// view changed piece by piece (the command's own erase list): nothing is erased here, but what the view was is
+        /// remembered for view_diff. adopt [handles]: entities already in the drawing that become part of the view.
+        /// Returns what goes in the result (view: {id, erased, erased_bounds, locked, adopted}).
         /// </summary>
         public static Dictionary<string, object> Begin(Database db, Transaction tr, BlockTableRecord space, Drawer dr, P view)
         {
@@ -123,7 +125,8 @@ namespace AcadMcp
             if (id.Length > 200) throw new McpError("view.id is longer than 200 characters");
             EnsureApp(db, tr);
             var r = new Dictionary<string, object> { { "id", id } };
-            if (view.Bool("erase", false))
+            bool erase = view.Bool("erase", false);
+            if (erase || view.Bool("keep", false))
             {
                 int n = 0, locked = 0;
                 Extents3d? ext = null;
@@ -152,12 +155,26 @@ namespace AcadMcp
                         if (ext == null) ext = ge; else { var x = ext.Value; x.AddExtents(ge); ext = x; }
                     }
                     catch (Exception) { }
+                    if (!erase) continue;
                     try { e.UpgradeOpen(); e.Erase(); n++; }
                     catch (Exception) { locked++; } // on a locked layer
                 }
-                r["erased"] = n;
+                if (erase) r["erased"] = n;
                 if (locked > 0) r["locked"] = locked;
                 if (ext != null) r["erased_bounds"] = U.BoundsOut(ext);
+            }
+            var adopt = U.Ids(db, view, "adopt", false);
+            if (adopt.Count > 0)
+            {
+                foreach (ObjectId oid in adopt)
+                {
+                    var e = tr.GetObject(oid, OpenMode.ForRead) as Entity;
+                    if (e == null) throw new McpError(oid.Handle + " is not a drawing entity");
+                    // on a locked layer too: only its extended data changes
+                    var w = (Entity)tr.GetObject(oid, OpenMode.ForWrite, false, true);
+                    Tag(w, id);
+                }
+                r["adopted"] = adopt.Count;
             }
             dr.ViewTag = id;
             return r;

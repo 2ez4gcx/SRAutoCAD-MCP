@@ -13,6 +13,7 @@ import { straightFlights, uStairGeom } from './plan.mjs';
 import { ruleSet } from './rules.mjs';
 import { dec, mS, runsOn, showExpr, solidModel } from './solids.mjs';
 import { floorTag, TEXT_STYLE, viewTitle } from './standards.mjs';
+import { foundationBars } from './foundation.mjs';
 import { rebarSchedule, SL } from './structure.mjs';
 
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -47,7 +48,7 @@ const W = {
 };
 
 /** Column stacks of the calculation by their mark (C1, C2 ... by size), each mark split by height (a, b ... from the tallest). */
-function columnGroups(R) {
+export function columnGroups(R) {
   const marks = new Map();
   for (const c of R.columns) {
     if (!marks.has(c.mark)) marks.set(c.mark, { mark: c.mark, size: c.size, bars: c.bars, subs: new Map() });
@@ -79,6 +80,8 @@ export function rebarGroups(R, lang = 'vi', { tie = { d: 6, spacing: 150 }, mode
       ],
     });
   }
+  // strips, or a raft with its ribs, in place of the pads
+  groups.push(...foundationBars(R.foundation?.design, lang));
   // columns by mark (the marks of the plans), each mark by height
   for (const g of columnGroups(R)) {
     const [cb, ch] = g.size, cbar = g.bars;
@@ -142,7 +145,7 @@ export function rebarGroups(R, lang = 'vi', { tie = { d: 6, spacing: 150 }, mode
       rows.push({ mark: `${bid}-2`, shape: `${T.balBot} ${strip(b.dist)}`, d: b.dist.d, length: Math.round(out + 150), n: Math.floor(len / b.dist.s) + 1, members: 1 });
       rows.push({ mark: `${bid}-3`, shape: `${T.balDist} ${strip(b.dist)}`, d: b.dist.d, length: Math.round(withLaps(len, b.dist.d)), n: 2 * (Math.floor(out / b.dist.s) + 1), members: 1 });
     });
-    groups.push({ title: `${T.slab} ${S.name}`, rows });
+    groups.push({ title: `${T.slab} ${S.name}`, slab: S.name, rows });
   }
   // stairs with the bars of the calculation: main bars along the flight and its landing, distribution bars across
   const srows = [];
@@ -295,7 +298,8 @@ export function quantities(R, groups, lang = 'vi', rules = null, model = null, o
     once: 'chỗ chồng nhau tính một lần', stub: 'trừ cổ cột, chỗ giao tính một lần', node: 'nút khung tính vào dầm, sàn', gnode: 'nút tính vào giằng móng',
     beam: 'phần trong chiều dày sàn tính vào sàn, chỗ giao tính một lần', cast: 'trừ mặt giáp bê tông', col: 'trừ phần cột',
   };
-  const marks = (R.footings ?? []).filter((x) => x.count).map((x) => x.mark).join(', ');
+  const deep = R.foundation?.design;
+  const marks = [...(R.footings ?? []).filter((x) => x.count).map((x) => x.mark), ...(deep?.raft ? [deep.raft.mark] : []), ...(deep?.types ?? []).map((x) => x.mark)].join(', ');
   head(en ? 'I. FOUNDATIONS' : 'I. PHẦN MÓNG');
   // the earthwork: a pit under every pad, a trench under every ground beam, overlaps counted once
   const E = M.earth;
@@ -309,7 +313,7 @@ export function quantities(R, groups, lang = 'vi', rules = null, model = null, o
   }
   concrete('lean_footing', en ? 'Lean concrete B7.5 under the footings, 100 thick' : 'Bê tông lót móng đá 4x6 B7.5, dày 100', solidsOf('lean_footing'), Y.once);
   concrete('lean_ground_beam', en ? 'Lean concrete B7.5 under the ground beams, 100 thick' : 'Bê tông lót giằng móng B7.5, dày 100', solidsOf('lean_ground_beam'), Y.stub);
-  concrete('footing', en ? `Concrete ${c}: pad footings ${marks}` : `Bê tông móng ${marks} ${c}`, solidsOf('footing'), Y.once);
+  concrete('footing', en ? `Concrete ${c}: ${deep ? 'footings' : 'pad footings'} ${marks}` : `Bê tông móng ${marks} ${c}`, solidsOf('footing'), Y.once);
   concrete('stub', en ? `Concrete ${c}: column stubs below ±0.000` : `Bê tông cổ cột (dưới cốt ±0.000) ${c}`, solidsOf('stub'), Y.gnode);
   concrete('ground_beam', en ? `Concrete ${c}: ground beams` : `Bê tông giằng móng ${c}`, solidsOf('ground_beam'), Y.once);
   formwork('fw_footing', en ? 'Formwork: footings' : 'Ván khuôn móng', solidsOf('footing'), Y.cast);

@@ -475,6 +475,7 @@ namespace AcadMcp
             HashSet<string> _types;
             List<Regex> _layers, _blocks;
             string _text;
+            HashSet<string> _views;
             Extents3d? _win;
             bool _inside;
             HashSet<ObjectId> _ids;
@@ -489,6 +490,8 @@ namespace AcadMcp
                 var blocks = p.Strings("block_names");
                 if (blocks != null && blocks.Count > 0) _blocks = blocks.Select(Wild).ToList();
                 _text = p.Str("text_contains");
+                var views = p.Strings("views");
+                if (views != null && views.Count > 0) _views = new HashSet<string>(views);
                 if (p.Has("window"))
                 {
                     var w = U.PtList(p.Raw("window"), "window");
@@ -516,6 +519,11 @@ namespace AcadMcp
                 {
                     var br = e as BlockReference;
                     if (br == null || !_blocks.Any(r => r.IsMatch(U.BlockName(tr, br)))) return false;
+                }
+                if (_views != null)
+                {
+                    string v = Views.TagOf(e);
+                    if (v == null || !_views.Contains(v)) return false;
                 }
                 if (_text != null)
                 {
@@ -605,7 +613,10 @@ namespace AcadMcp
         {
             Database db = ctx.Db;
             var specs = p.List("entities");
-            if (specs == null || specs.Count == 0) throw new McpError("entities is required (a list of entity specs)");
+            // a view changed piece by piece may only take pieces away, or only take in what is already there
+            bool only = p.Obj("view") != null && (p.Has("erase") || p.Obj("view").Has("adopt") || p.Obj("view").Bool("keep", false));
+            if ((specs == null || specs.Count == 0) && !only) throw new McpError("entities is required (a list of entity specs)");
+            specs = specs ?? new List<object>();
             using (Transaction tr = db.TransactionManager.StartTransaction())
             {
                 // Model space by default: after create_layout the current space may be a layout.

@@ -199,8 +199,10 @@ export function kcWorkbook(R, B = null, lang = 'vi') {
       : 'N = Σ k x q của các dầm gác lên cột (k: phản lực trên 1 đơn vị q, từ phân tích dầm) + trọng lượng cột b x h x ΣH; φ theo l0/h (TCVN 5574:2018); móng: A = Ntc / (R - γtb Hm). Sửa b, h, thép hoặc cạnh móng để thử tiết diện khác.', 'note')]);
   rows4.push((en ? ['COLUMN', 'MARK', 'b (mm)', 'h (mm)', 'n', 'Ø (mm)', 'As (mm²)', 'H storey (m)', 'l0/h', 'φ', 'ΣH (m)', 'N (kN)', 'CAPACITY (kN)', 'COLUMN', 'Ntc (kN)', 'A REQ. (m²)', 'SIDE REQ. (m)', 'PAD SIDE (m)', 'A PAD (m²)', 'FOOTING', 'NOTE']
     : ['CỘT', 'KÝ HIỆU', 'b (mm)', 'h (mm)', 'n', 'Ø (mm)', 'As (mm²)', 'H tầng (m)', 'l0/h', 'φ', 'ΣH (m)', 'N (kN)', 'KHẢ NĂNG (kN)', 'KT CỘT', 'Ntc (kN)', 'A CẦN (m²)', 'CẠNH CẦN (m)', 'CẠNH MÓNG (m)', 'A MÓNG (m²)', 'KT MÓNG', 'GHI CHÚ']).map((h) => tx(h, 'head')));
+  const nAt = new Map();
   for (const col of R.columns) {
     const r = rows4.length + 1;
+    nAt.set(col.name, `L${r}`);
     const C = (k) => `${colName(k)}${r}`;
     // the reactions of the beams on the column, per unit of the q of each beam type
     const coef = new Map();
@@ -224,10 +226,24 @@ export function kcWorkbook(R, B = null, lang = 'vi') {
     const base = [tx(col.name), tx(col.mark ?? ''), inp(col.size[0]), inp(col.size[1]), inp(col.bars.n), inp(col.bars.d), f(`${C(4)}*PI()*${C(5)}^2/4`, 'int'),
       inp(Math.round(Math.max(...(col.hs ?? []), 0) * 1000) / 1000), f(`${P('k0')}*${C(7)}*1000/MIN(${C(2)},${C(3)})`), f(phi, 'num3'), inp(Math.round((col.H ?? 0) * 1000) / 1000),
       nCell, f(`${C(9)}*(${P('Rb')}*${C(2)}*${C(3)}+${P('Rsc')}*${C(6)})/1000`), f(`IF(${C(11)}<=${C(12)},"${OK}","${NO}")`, 'ok'), f(`${C(11)}/${P('kn')}`)];
-    if (col.on || !col.foot) rows4.push([...base, tx('-'), tx('-'), tx('-'), tx('-'), tx('-'), tx(col.on ? (en ? `on the ${col.on} beams` : `đặt trên dầm sàn ${col.on}`) : '')]);
+    if (col.on || !col.foot) rows4.push([...base, tx('-'), tx('-'), tx('-'), tx('-'), tx('-'), tx(col.on ? (en ? `on the ${col.on} beams` : `đặt trên dầm sàn ${col.on}`) : col.base ? (en ? `on ${col.base.mark}` : `đặt trên ${col.base.mark}`) : '')]);
     else {
       rows4.push([...base, f(`${C(14)}/(${P('soil')}-${P('gtb')}*${P('Hm')})`), f(`ROUNDUP(SQRT(${C(15)}),1)`, 'num2'), inp(col.foot.B / 1000), f(`${C(17)}^2`),
         f(`IF(${C(15)}<=${C(18)},"${OK}","${NO}")`, 'ok'), tx(`${col.foot.mark}: H = ${col.foot.H}, Ø${col.foot.mesh.d}a${col.foot.mesh.spacing}${col.first ? (en ? `; column up from ${col.first.size.join('x')}` : `; cột tăng từ ${col.first.size.join('x')}`) : ''}`)]);
+    }
+  }
+  // strips or a raft: the ground pressure of a rigid base from the N of the columns above; the width is an input
+  const deep = R.foundation?.design;
+  if (deep) {
+    rows4.push([], [tx(deep.type === 'raft' ? (en ? 'RAFT: GROUND PRESSURE' : 'MÓNG BÈ: ÁP LỰC NỀN') : (en ? 'STRIP FOOTINGS: GROUND PRESSURE' : 'MÓNG BĂNG: ÁP LỰC NỀN'), 'section'), ...Array(8).fill(tx('', 'section'))]);
+    rows4.push((en ? ['MARK', 'B (m)', 'L (m)', 'ΣN (kN)', 'Ntc (kN)', 'EDGE FACTOR', 'MEAN p (kPa)', 'EDGE p (kPa)', 'RESULT'] : ['KÝ HIỆU', 'B (m)', 'L (m)', 'ΣN (kN)', 'Ntc (kN)', 'HỆ SỐ MÉP', 'p TB (kPa)', 'p MÉP (kPa)', 'KẾT LUẬN']).map((h) => tx(h, 'head')));
+    const q = deep.raft, r3 = (v) => Math.round(v * 1000) / 1000;
+    const list = q ? [{ mark: q.mark, B: q.B / 1000, L: q.L / 1000, k: 1 + (6 * q.ex) / q.B + (6 * q.ey) / q.L, cols: R.columns.filter((c) => c.base).map((c) => c.name) }]
+      : deep.strips.map((s) => ({ mark: s.mark, B: s.B / 1000, L: s.L, k: s.k, cols: s.cols }));
+    for (const s of list) {
+      const r = rows4.length + 1;
+      rows4.push([tx(s.mark), inp(r3(s.B)), inp(r3(s.L)), f(s.cols.map((c) => nAt.get(c)).join('+')), f(`D${r}/${P('kn')}`), inp(r3(s.k)), f(`E${r}/(B${r}*C${r})+${P('gtb')}*${P('Hm')}`), f(`E${r}*F${r}/(B${r}*C${r})+${P('gtb')}*${P('Hm')}`),
+        f(`IF(AND(G${r}<=${P('soil')},H${r}<=1.2*${P('soil')}),"${OK}","${NO}")`, 'ok')]);
     }
   }
   for (const n of R.foundation?.notes ?? []) rows4.push([], [tx(n, 'note')]);

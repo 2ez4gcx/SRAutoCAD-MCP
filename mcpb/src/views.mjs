@@ -8,10 +8,12 @@ import { createHash } from 'node:crypto';
 /** The tools whose drawings are views (draw_entities is free drawing: not one). */
 export const VIEW_TOOLS = new Set([
   'draw_plan', 'draw_elevation', 'draw_section', 'draw_roof_plan', 'draw_door_schedule', 'draw_stair_detail', 'draw_finish_quantities',
-  'draw_structure_plan', 'draw_structure_detail', 'draw_beam_schedule', 'draw_structure_notes', 'structural_calc', 'draw_quantity_schedule', 'rebar_schedule',
+  'draw_structure_plan', 'draw_structure_detail', 'draw_beam_schedule', 'draw_slab_rebar_plan', 'draw_column_schedule', 'draw_structure_notes', 'structural_calc', 'draw_quantity_schedule', 'rebar_schedule',
   'draw_furniture_plan', 'draw_floor_finish_plan', 'draw_wall_finish_plan', 'draw_ceiling_plan', 'draw_interior_elevation', 'draw_joinery_detail', 'material_schedule',
   'draw_electrical_plan', 'draw_electrical_diagram', 'electrical_calc', 'draw_plumbing_plan', 'draw_plumbing_diagram', 'plumbing_calc', 'draw_mep_notes', 'lighting_calc',
   'draw_cover_sheet', 'draw_drawing_list', 'draw_key_plan', 'draw_detail_callout',
+  'insert_plan_symbols', 'furniture_schedule', 'draw_cable_tray_plan', 'cable_tray_schedule',
+  'draw_hvac_plan', 'hvac_schedule', 'draw_fire_plan', 'fire_schedule',
 ]);
 /** Tools that draw nothing but work on the plan of the drawing: they take it from the drawing as the view tools do. */
 export const PLAN_TOOLS = new Set(['verify_quantities']);
@@ -21,8 +23,10 @@ export const PLAN_TOOLS = new Set(['verify_quantities']);
 const IDENTITY = ['floor', 'mark', 'sides', 'room', 'walls', 'kind', 'label', 'name', 'item', 'mode', 'focus', 'system', 'set', 'stair', 'type', 'detail', 'sheet'];
 // identity values that are the default of their tool: left out, so the views drawn before keep their ids
 const DEFAULT_IDENTITY = { type: 'u' };
+// arguments that name the view of one tool only, with their default there
+const TOOL_IDENTITY = { insert_plan_symbols: { prefix: 'SU-' } };
 // what a call says about this one run, not about the view
-const NOT_KEPT = new Set(['plan', 'update', 'dry_run', 'confirmed', 'at', 'csv_path', 'xlsx_path', 'compare_with']);
+const NOT_KEPT = new Set(['plan', 'update', 'dry_run', 'confirmed', 'at', 'csv_path', 'xlsx_path', 'json_path', 'compare_with']);
 // the building of draw_plan is kept once, as the plan of the drawing: its view keeps how it was drawn
 const BUILDING = new Set(['walls', 'openings', 'columns', 'grid_columns', 'grids', 'rooms', 'stairs', 'levels', 'sections', 'north', 'balconies', 'floors', 'entities', 'heights', 'roofs',
   'wall_thickness', 'partition_thickness', 'wall_material']);
@@ -32,11 +36,12 @@ export const hashOf = (text) => createHash('sha1').update(String(text)).digest('
 const plain = (v) => ['string', 'number', 'boolean'].includes(typeof v);
 
 /** The part of the arguments that names the view: "floor=2,walls=A+B". */
-export function viewKey(args = {}) {
+export function viewKey(args = {}, tool = null) {
   const parts = [];
-  for (const k of IDENTITY) {
+  const own = TOOL_IDENTITY[tool] ?? {};
+  for (const k of [...IDENTITY, ...Object.keys(own)]) {
     const v = args?.[k];
-    if (v === undefined || v === null || v === '' || DEFAULT_IDENTITY[k] === v) continue;
+    if (v === undefined || v === null || v === '' || (k in own ? own[k] : DEFAULT_IDENTITY[k]) === v) continue;
     if (plain(v)) parts.push(`${k}=${v}`);
     else if (Array.isArray(v) && v.length && v.every(plain)) parts.push(`${k}=${v.join('+')}`);
   }
@@ -45,7 +50,7 @@ export function viewKey(args = {}) {
 
 /** The id of the view of a call: the tool and what names the view, 180 characters at most (the tag of an entity). */
 export function viewId(tool, args = {}) {
-  const key = viewKey(args);
+  const key = viewKey(args, tool);
   const id = key ? `${tool}:${key}` : tool;
   return id.length <= 180 ? id : `${id.slice(0, 160)}~${hashOf(id)}`;
 }

@@ -65,6 +65,9 @@ const MEP_LAYER_TABLE = [
   ['E-POWR-WIRE', 1, 'Continuous', 0.18, true, 'Power wiring', 'Dây dẫn ổ cắm, động lực', 'power_wire'],
   ['E-POWR-EQPM', 6, 'Continuous', 0.25, true, 'Electrical equipment: boards, air conditioners, water heaters, pumps', 'Thiết bị điện: tủ điện, điều hòa, bình nóng lạnh, bơm', 'elec_equipment'],
   ['E-COMM', 4, 'DASHED', 0.18, true, 'Data and TV outlets and cables', 'Điện nhẹ: mạng, truyền hình', 'comm'],
+  ['E-CABL-TRAY', 30, 'Continuous', 0.35, true, 'Power cable trays and trunking', 'Máng cáp, thang cáp điện', 'tray'],
+  ['E-COMM-TRAY', 4, 'Continuous', 0.35, true, 'Data cable trays', 'Máng cáp điện nhẹ', 'tray_data'],
+  ['E-CABL-SUPT', 8, 'Continuous', 0.18, true, 'Supports of cable trays', 'Giá đỡ máng cáp', 'tray_support'],
   ['E-GRND', 3, 'Continuous', 0.35, true, 'Earthing', 'Tiếp địa', 'earth'],
   ['E-ANNO-TEXT', 7, 'Continuous', 0.18, true, 'Electrical notes, circuit names, diagrams', 'Ghi chú điện, tên mạch, sơ đồ', 'elec_text'],
   ['P-DOMW-CWTR', 5, 'Continuous', 0.35, true, 'Cold water pipes', 'Ống cấp nước lạnh', 'cold_water'],
@@ -76,6 +79,22 @@ const MEP_LAYER_TABLE = [
   ['P-EQPM', 6, 'Continuous', 0.35, true, 'Plumbing equipment: tank, pump, septic tank, manholes', 'Thiết bị cấp thoát nước: bồn, bơm, bể tự hoại, hố ga', 'plumb_equipment'],
   ['P-UGND', 3, 'HIDDEN', 0.35, true, 'Pipes and tanks under the ground floor slab', 'Ống, bể ngầm dưới sàn tầng 1', 'underground'],
   ['P-ANNO-TEXT', 7, 'Continuous', 0.18, true, 'Plumbing notes, pipe names, diagrams', 'Ghi chú cấp thoát nước, ký hiệu ống, sơ đồ', 'plumb_text'],
+  ['M-EQPM', 6, 'Continuous', 0.35, true, 'Air conditioners, fans', 'Máy điều hòa, quạt', 'hvac_equipment'],
+  ['M-DIFF', 4, 'Continuous', 0.25, true, 'Diffusers, grilles, louvres', 'Miệng gió, louvre', 'air_terminal'],
+  ['M-DUCT-SUPL', 5, 'Continuous', 0.35, true, 'Supply ducts', 'Ống gió cấp lạnh', 'supply_duct'],
+  ['M-DUCT-RETN', 30, 'Continuous', 0.35, true, 'Return ducts', 'Ống gió hồi', 'return_duct'],
+  ['M-DUCT-OSA', 3, 'Continuous', 0.35, true, 'Fresh air ducts', 'Ống gió tươi', 'fresh_duct'],
+  ['M-DUCT-EXHS', 1, 'Continuous', 0.35, true, 'Extract ducts', 'Ống gió hút thải', 'exhaust_duct'],
+  ['M-RFPP', 2, 'Continuous', 0.35, true, 'Refrigerant pipes', 'Ống gas điều hòa', 'refrigerant'],
+  ['M-CNDS', 4, 'DASHED', 0.25, true, 'Condensate pipes', 'Ống nước ngưng', 'condensate'],
+  ['M-ANNO-TEXT', 7, 'Continuous', 0.18, true, 'Air conditioning and ventilation notes', 'Ghi chú điều hòa, thông gió', 'hvac_text'],
+  ['F-ALRM', 1, 'Continuous', 0.35, true, 'Fire alarm devices', 'Thiết bị báo cháy', 'fire_alarm'],
+  ['F-ALRM-WIRE', 1, 'DASHED', 0.25, true, 'Fire alarm wiring', 'Dây báo cháy', 'fire_wire'],
+  ['F-SPRN-HEAD', 1, 'Continuous', 0.35, true, 'Sprinkler heads', 'Đầu phun chữa cháy', 'sprinkler'],
+  ['F-SPRN-PIPE', 1, 'Continuous', 0.5, true, 'Sprinkler and hose pipes', 'Ống chữa cháy', 'fire_pipe'],
+  ['F-EQPM', 1, 'Continuous', 0.35, true, 'Hose cabinets, extinguishers', 'Tủ chữa cháy vách tường, bình chữa cháy', 'fire_equipment'],
+  ['F-EXIT', 3, 'Continuous', 0.35, true, 'Exit signs, emergency lights', 'Đèn chỉ dẫn thoát nạn, đèn sự cố', 'exit_light'],
+  ['F-ANNO-TEXT', 7, 'Continuous', 0.18, true, 'Fire protection notes', 'Ghi chú phòng cháy chữa cháy', 'fire_text'],
 ];
 
 const layerRow = (mep) => ([name, color, linetype, lineweight, plot, en, vi, role]) => ({ name, color, linetype, lineweight, plot, en, vi, role, mep });
@@ -83,6 +102,17 @@ export const LAYERS = [...LAYER_TABLE.map(layerRow(false)), ...MEP_LAYER_TABLE.m
 
 /** Standard layer name by role (wall, door, dims...). */
 export const ROLE = Object.fromEntries(LAYERS.map((l) => [l.role, l.name]));
+
+/** What the designs of several floors assumed ([{name, assumed}]), once where they say the same. */
+export function joinAssumed(list) {
+  const seen = new Map();
+  for (const D of list) for (const a of D.assumed) {
+    const k = `${a.item}|${a.value}`;
+    if (!seen.has(k)) seen.set(k, { ...a, at: [] });
+    seen.get(k).at.push(D.name);
+  }
+  return [...seen.values()].map(({ at, ...a }) => (at.length === list.length || !at[0] ? a : { ...a, item: `${at.join(', ')}: ${a.item}` }));
+}
 
 /** Layer specs for setup_layers / layer_styles in the user's language (mep: also the electrical and plumbing layers). */
 export function layerSpecs(language = 'vi', mep = true) {

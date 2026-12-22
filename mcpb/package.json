@@ -1,6 +1,6 @@
 {
   "name": "autocad-mcp",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "description": "AutoCAD MCP server (Node.js) packaged as a Claude Desktop Extension (.mcpb)",
   "license": "MIT",
@@ -12,12 +12,15 @@
   },
   "devDependencies": {
     "@anthropic-ai/mcpb": "2.1.2",
-    "@modelcontextprotocol/sdk": "1.32.1",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "esbuild": "0.28.2",
     "fflate": "0.8.3",
-    "zod": "4.6.5"
+    "zod": "4.6.7"
   },
   "engines": {
     "node": ">=18"
+  },
+  "overrides": {
+    "tmp": "^0.2.6"
   }
 }
