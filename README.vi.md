@@ -14,13 +14,13 @@ AutoCAD MCP cho phép Claude làm việc trực tiếp trên bản vẽ đang m�
 
 Cách hoạt động giống [SketchUp MCP](https://github.com/2ez4gcx/sketchup-mcp): một extension cho Claude Desktop (`.mcpb`, chạy trên Node.js có sẵn trong Claude Desktop) và một add-in nhỏ chạy bên trong AutoCAD (**SRAutoCAD MCP Bridge**, add-in .NET). Không cần cài Python hay Node.js.
 
-Phiên bản: **1.0.0**, dựa trên AutoCAD MCP 1.4.0 (bản gốc: [2ez4gcx/autocad-mcp](https://github.com/2ez4gcx/autocad-mcp)). Chưa có trong MCP Registry.
+Phiên bản: **1.10.0**, dựa trên AutoCAD MCP 1.10.0 (bản gốc: [2ez4gcx/autocad-mcp](https://github.com/2ez4gcx/autocad-mcp)). Chưa có trong MCP Registry.
 
 ## SRAutoCAD MCP = AutoCAD MCP + SwarmRebuild
 
 **Hướng dẫn chi tiết từng bước** (cài đặt, SwarmRebuild, mẹo quay video, xử lý sự cố, build và phát hành): [docs/HUONG-DAN.md](docs/HUONG-DAN.md).
 
-SRAutoCAD MCP là AutoCAD MCP 1.4.0 có thêm **SwarmRebuild** ngay trong bridge: tối đa 30 con trỏ màu dựng lại một bản vẽ có sẵn vào bản vẽ đang mở, từng nét một, theo đúng số giây bạn đặt, để quay video giới thiệu.
+SRAutoCAD MCP là AutoCAD MCP 1.10.0 có thêm **SwarmRebuild** ngay trong bridge: tối đa 30 con trỏ màu dựng lại một bản vẽ có sẵn vào bản vẽ đang mở, từng nét một, theo đúng số giây bạn đặt, để quay video giới thiệu.
 
 - `swarm_rebuild` (`path`, `seconds`, `agents`, `window`, `sound`, `allow_existing`): trục trước, rồi phần chính, cuối cùng là kích thước và chữ gõ từng ký tự. Block, kích thước, bảng, multileader và MText được vẽ từng nét; hatch được đi viền rồi mới tô. Mỗi đối tượng vẽ xong được chép thật sang kèm layer, block và style, nên kết quả chính là bản vẽ nguồn; file nguồn chỉ được đọc. `window` dựng một vùng của model lớn (model có nhiều tờ rải xa nhau sẽ trông rất nhỏ).
 - `swarm_status` xem tiến độ, `swarm_stop` kết thúc ngay (phần còn lại được thêm đủ). Trong lúc đang dựng, các tool sửa bản vẽ bị từ chối.
@@ -43,17 +43,18 @@ Bản vẽ do bản nào tạo cũng giữ cùng dữ liệu view, nên bản n�
 
 ## Tính năng
 
-81 tool. Chiều dài theo đơn vị bản vẽ (mm với bản vẽ hệ mét), diện tích m², góc độ (ngược chiều kim đồng hồ từ trục +X).
+95 tool. Chiều dài theo đơn vị bản vẽ (mm với bản vẽ hệ mét), diện tích m², góc độ (ngược chiều kim đồng hồ từ trục +X).
 
 | Nhóm | Tool |
 |---|---|
 | Đọc & khối lượng | `ping`, `drawing_info`, `list_layers`, `list_blocks`, `query_entities`, `selection_info`, `quantity_takeoff`, `check_drawing`, `measure_model`, `verify_quantities`, `list_views`, `standardize_layers`, `read_plan`, `revision_cloud`, `describe_drawing`, `describe_folder`, `compare_drawings`, `check_annotations`, `list_texts` |
 | Tiêu chuẩn | `setup_layers`, `setup_styles` |
-| Vẽ & sửa | `draw_plan`, `draw_entities`, `define_block`, `transform_entities`, `stretch_entities`, `set_properties`, `replace_text`, `update_texts`, `convert_vietnamese_text`, `clean_drawing`, `delete_entities`, `select_entities`, `undo`, `purge_drawing` |
-| Mặt đứng, mặt cắt & kết cấu | `draw_elevation`, `draw_section`, `draw_roof_plan`, `draw_door_schedule`, `draw_stair_detail`, `draw_finish_quantities`, `draw_structure_plan`, `draw_beam_schedule`, `draw_structure_notes`, `draw_structure_detail`, `rebar_schedule`, `structural_calc`, `draw_quantity_schedule` |
-| Thiết kế nội thất | `draw_furniture_plan`, `draw_floor_finish_plan`, `draw_wall_finish_plan`, `draw_ceiling_plan`, `draw_interior_elevation`, `draw_joinery_detail`, `material_schedule`, `lighting_calc` |
-| Điện & cấp thoát nước | `draw_electrical_plan`, `draw_electrical_diagram`, `electrical_calc`, `draw_plumbing_plan`, `draw_plumbing_diagram`, `plumbing_calc`, `draw_mep_notes` |
-| Ảnh & nguồn 3D | `view_image`, `attach_image`, `manage_images`, `import_drawing`, `screenshot`, `set_view` |
+| Vẽ & sửa | `draw_plan`, `draw_entities`, `define_block`, `insert_plan_symbols`, `transform_entities`, `stretch_entities`, `set_properties`, `replace_text`, `update_texts`, `convert_vietnamese_text`, `clean_drawing`, `delete_entities`, `select_entities`, `undo`, `purge_drawing` |
+| Mặt đứng, mặt cắt & kết cấu | `draw_elevation`, `draw_section`, `draw_roof_plan`, `draw_door_schedule`, `draw_stair_detail`, `draw_finish_quantities`, `draw_structure_plan`, `draw_beam_schedule`, `draw_slab_rebar_plan`, `draw_column_schedule`, `draw_structure_notes`, `draw_structure_detail`, `rebar_schedule`, `structural_calc`, `draw_quantity_schedule` |
+| Thiết kế nội thất | `draw_furniture_plan`, `draw_floor_finish_plan`, `draw_wall_finish_plan`, `draw_ceiling_plan`, `draw_interior_elevation`, `draw_joinery_detail`, `material_schedule`, `furniture_schedule`, `lighting_calc` |
+| Điện & cấp thoát nước | `draw_electrical_plan`, `draw_electrical_diagram`, `electrical_calc`, `draw_plumbing_plan`, `draw_plumbing_diagram`, `plumbing_calc`, `draw_mep_notes`, `draw_cable_tray_plan`, `cable_tray_schedule` |
+| Điều hòa, thông gió & PCCC | `draw_hvac_plan`, `hvac_schedule`, `draw_fire_plan`, `fire_schedule` |
+| Ảnh, PDF & nguồn 3D | `import_pdf`, `retype_pdf_text`, `view_image`, `attach_image`, `manage_images`, `import_drawing`, `screenshot`, `set_view` |
 | Khung tên & file | `create_layout`, `update_title_blocks`, `retitle_view`, `draw_cover_sheet`, `draw_drawing_list`, `export_pdf`, `save_drawing`, `open_drawing`, `close_drawing`, `new_drawing` |
 | Lập trình | `run_lisp` |
 | Cài đặt | `install_autocad_bridge` |
@@ -86,7 +87,8 @@ Bản vẽ do bản nào tạo cũng giữ cùng dữ liệu view, nên bản n�
 - **Bảng thống kê cửa đi, cửa sổ** (`draw_door_schedule`):
   - mỗi loại cửa (theo ký hiệu, loại và kích thước, trên mọi tầng) được vẽ mặt đứng với khung, cánh, chiều mở (nét đứt gặp nhau ở phía bản lề) và kính;
   - kích thước rộng, cao, cao bậu, ký hiệu và số lượng;
-  - bảng: ký hiệu, loại, R x C, cao bậu, số lượng theo tầng, vật liệu.
+  - bảng: ký hiệu, loại, R x C, cao bậu, số lượng theo tầng, vật liệu;
+  - khi không có mặt bằng của `draw_plan`: lấy cửa của mô hình SketchUp đã vẽ bằng `insert_plan_symbols` (hoặc từ tệp JSON): kích thước và số lượng theo mô hình, `tags: true` ghi ký hiệu lên mặt bằng; cách mở cửa là giả định và được liệt kê.
 - **Chi tiết cầu thang** (`draw_stair_detail`), cho thang chữ U:
   - mặt bằng thang từng loại tầng (tầng đầu, các tầng điển hình gộp lại, tầng đến) tỷ lệ 1/50, có tường xung quanh, đánh số bậc, kích thước vế thang / chiếu nghỉ / bề rộng (n x b), cao độ sàn và chiếu nghỉ, trục và ký hiệu mặt cắt;
   - mặt cắt 1-1 dọc vế thang: vế bị cắt với bản thang BTCT và chiếu nghỉ, vế nhìn thấy phía sau, sàn và tường bị cắt, tay vịn và thanh đứng, kích thước bậc (n x h) từng vế, chiều cao tầng và cao độ;
@@ -106,6 +108,22 @@ Bản vẽ do bản nào tạo cũng giữ cùng dữ liệu view, nên bản n�
   - mỗi tầng một tủ điện cạnh cầu thang (tủ tổng TĐ-T ở tầng 1); mỗi mạch tối đa 10 đèn hoặc 8 ổ cắm, mỗi điều hòa, bình nóng lạnh, bếp, bơm một mạch riêng; aptomat (MCB, RCBO 30mA) và dây Cu/PVC chọn theo dòng điện, chiều dài theo tuyến dây, kiểm tra sụt áp;
   - sơ đồ nguyên lý kèm bảng phân phối từng tủ, sơ đồ trục đứng, chi tiết tiếp địa, ghi chú chung và bảng ký hiệu;
   - `electrical_calc`: bảng tính phụ tải và bảng khối lượng (đèn, công tắc, ổ cắm, điều hòa, tủ điện và aptomat, dây theo tiết diện, ống luồn, tiếp địa), có ô ký xác nhận của kỹ sư điện, file CSV và file Excel sống (dòng điện, aptomat, dây, sụt áp là công thức).
+- **Máng cáp, ống luồn, điện nhẹ** (`draw_cable_tray_plan`, `cable_tray_schedule`), vẽ lên mặt bằng của bản vẽ bất kỳ:
+  - máng điện và máng điện nhẹ đúng bề rộng, kèm giá đỡ; mỗi mạch rời máng ở chỗ gần nhất, đi ống vuông góc tới từng điểm; điểm được khai báo hoặc đọc từ block thiết bị có sẵn trong bản vẽ;
+  - cỡ ống chọn theo độ lấp đầy, tính độ lấp đầy của máng, cảnh báo máng quá đầy, hai máng giao nhau cùng cao độ, máng điện và điện nhẹ gần nhau dưới 300 mm, không đủ chỗ trên trần;
+  - bảng khối lượng: máng kèm co, tê, bộ nối, dây nối tiếp địa, thanh đỡ, ty ren cắt từ cây, tắc kê, ống theo cỡ kèm phụ kiện, dây theo tiết diện và từng lõi, cáp mạng đo từng điểm, có hao hụt và số lượng đặt hàng theo cây, cuộn, thùng (bảng vẽ, CSV, Excel có công thức).
+- **Điều hòa, thông gió** (`draw_hvac_plan`, `hvac_schedule`), trên mặt bằng của `draw_plan` hoặc vẽ lên bản vẽ của người khác (phòng cho bằng tọa độ hoặc polyline khép kín):
+  - tải lạnh từng phòng theo công năng và máy chọn theo tải: máy treo tường đúng chỗ của bản vẽ điện, máy cassette, hoặc máy âm trần nối ống gió kèm ống cấp, miệng gió cấp và miệng gió hồi;
+  - dàn nóng treo ở tường ngoài, xếp thành hàng hoặc đặt trên mái, tránh cửa sổ; ống gas có chiều dài so với giới hạn thường dùng; ống nước ngưng về WC hoặc sân gần nhất, có độ dốc;
+  - quạt hút WC và máy hút mùi bếp ra ngoài; gió tươi theo số người (TCVN 5687:2024), có quạt, miệng lấy gió và ống gió tính cỡ, vẽ đúng bề rộng;
+  - cảnh báo: ống gió giao nhau hoặc không đủ chỗ trên trần, miệng lấy gió gần miệng thải, máy khác với bản vẽ điện;
+  - khối lượng của mọi tầng đã vẽ (máy, ống đồng theo đường kính, ống gió theo cỡ và diện tích tôn, bảo ôn, phụ kiện, giá treo, miệng gió, quạt), có hao hụt và số lượng đặt hàng, bảng tải lạnh, bảng thông gió; xuất bảng vẽ, CSV và Excel có công thức. Sơ bộ: kỹ sư điều hòa thông gió kiểm tra.
+- **Bố trí và đếm thiết bị PCCC** (`draw_fire_plan`, `fire_schedule`), trên cùng mặt bằng:
+  - báo cháy: đầu báo khói, báo nhiệt đặt sao cho mọi điểm trên trần đều trong tầm (TCVN 7568-14:2025), tránh đèn và miệng gió; nút ấn, chuông cạnh lối thoát; tủ trung tâm; dây tín hiệu;
+  - chữa cháy bằng nước: đầu phun sprinkler, ống chọn cỡ theo số đầu phun phía sau (TCVN 7336:2021), van, trục đứng, tủ chữa cháy vách tường với tới mọi điểm;
+  - thoát nạn: bình chữa cháy theo diện tích và quãng đường đi, đèn EXIT, đèn chỉ hướng, đèn sự cố (TCVN 13456:2022);
+  - cho biết công năng, số tầng, diện tích, chiều cao thì công cụ nêu QCVN 10:2025/BCA yêu cầu hệ thống nào. Các ngưỡng này đọc từ bản tóm tắt đã đăng: cần đối chiếu văn bản gốc;
+  - bảng thiết bị theo phòng, theo tầng và bảng khối lượng. Đây là bố trí để phối hợp kiến trúc và dự toán, không phải thiết kế PCCC: đơn vị đủ năng lực thiết kế và cơ quan có thẩm quyền thẩm duyệt.
 - **Hồ sơ cấp thoát nước** (`draw_plumbing_plan`, `draw_plumbing_diagram`, `plumbing_calc`, `draw_mep_notes`):
   - hộp gen ở góc WC, thẳng hàng các tầng, chứa ống đứng thoát xí, thoát rửa và ống cấp;
   - mặt bằng cấp nước: đồng hồ, máy bơm lên bồn trên mái tum, mỗi tầng một nhánh cấp tự chảy bằng ống PPR (ống chính có tê rẽ tới từng thiết bị), nước nóng từ bình nóng lạnh của mỗi WC, mỗi nhánh một van khóa; thiết bị lấy theo mặt bằng nội thất, chưa có thì mặc định bồn cầu, sen, lavabo cho WC, chậu rửa cho bếp, máy giặt cho sân phơi;
@@ -120,7 +138,7 @@ Bản vẽ do bản nào tạo cũng giữ cùng dữ liệu view, nên bản n�
 - **Khối lượng kiểm tra được** (`rules`, `verify_quantities`, `measure_model`): các bảng là tổng trên một mô hình của cái được xây, không bao giờ là diện tích phòng nhân với vật liệu:
   - hoàn thiện đo theo từng mặt: mặt tường theo chiều cao của tường phía sau nó, có lỗ cửa và má cửa; mặt đứng của trần giật cấp; mặt bậc, cổ bậc và len theo bậc của cầu thang; sàn dưới cửa; chống thấm quét lên tường giữa các cửa; đáy sàn và mái dốc; khi có kết cấu của `structural_calc` thì thêm hai mặt bên của dầm dưới trần bê tông sơn và mặt cột nhô khỏi tường;
   - bê tông đo theo khối đặc, chỗ các cấu kiện giao nhau chỉ thuộc về một cấu kiện, nên tổng các dòng đúng bằng thể tích đổ;
-  - mỗi dòng có hai con số: khối lượng theo bộ quy tắc đo bóc và khối lượng hình học. Bộ mặc định theo Phụ lục VI Thông tư 13/2021/TT-BXD (lỗ dưới 0,25 m² không trừ khỏi xây và hoàn thiện, dưới 1 m² không trừ khỏi ván khuôn, lỗ rỗng dưới 0,1 m³ không trừ khỏi bê tông; nút cột – dầm tính cho dầm, phần trong chiều dày sàn tính cho sàn; ba số lẻ); `rules: "NET"` cho khối lượng hình học, `rules: {base: "PL6", void: {finish: 0.5}}` cho ngưỡng riêng của công ty;
+  - mỗi dòng có hai con số: khối lượng theo bộ quy tắc đo bóc và khối lượng hình học. Bộ mặc định theo Phụ lục VI Thông tư 13/2021/TT-BXD, giữ làm bộ quy tắc chi tiết gần nhất dù thông tư này đã được thay bằng Thông tư 37/2026 (chỉ còn nguyên tắc) (lỗ dưới 0,25 m² không trừ khỏi xây và hoàn thiện, dưới 1 m² không trừ khỏi ván khuôn, lỗ rỗng dưới 0,1 m³ không trừ khỏi bê tông; nút cột – dầm tính cho dầm, phần trong chiều dày sàn tính cho sàn; ba số lẻ); `rules: "NET"` cho khối lượng hình học, `rules: {base: "PL6", void: {finish: 0.5}}` cho ngưỡng riêng của công ty;
   - mỗi bảng tự chạy các phép kiểm tra chéo (phòng + tường = mặt sàn tầng, mỗi cửa trừ trên hai mặt tường, tổng thể tích thực = hợp của các khối, đắp trả + phần chôn = đào...) và báo phép nào không đạt; file Excel liệt kê từng mặt, từng cấu kiện bằng công thức sống, kèm sheet kiểm tra;
   - `verify_quantities` dựng lại kết cấu thành khối đặc và các mặt hoàn thiện thành miền (region) bằng chính nhân hình học của AutoCAD rồi so sánh. Trên nhà mẫu: hợp của 166 cấu kiện là 86,146 m³ ở cả AutoCAD và bảng, 127 mặt đo được 1396,652 m² ở cả hai, mặt sàn từng tầng khớp ([`examples/Nha-pho-5x18-kiem-tra-khoi-luong.json`](examples/Nha-pho-5x18-kiem-tra-khoi-luong.json)). `measure_model` cho phép đo độc lập như vậy với bất kỳ khối lăng trụ và mặt nào. Phương pháp và nguồn: [`docs/quantity-model.vi.md`](docs/quantity-model.vi.md).
 - **Chuẩn hóa layer bản vẽ của người khác** (`standardize_layers`): mỗi đối tượng được đưa về một bộ layer chuẩn (bộ A-/S-/E-/P- của công cụ hoặc chuẩn của công ty) theo đúng nó là gì: mục đích đọc từ tên layer (tiếng Việt có dấu hay không dấu, tiếng Anh, tiếng Trung, mã kiểu AIA, bỏ tiền tố xref đã bind), loại đối tượng khi tên không nói gì hoặc nói khác (kích thước luôn về layer kích thước), khối của đối tượng chèn (cửa, cao độ, ký hiệu trục, khung tên), và độ dày khi in (theo bảng .ctb của layout) cho đường nét trên layer đặt theo nét bút ("0.3", "net manh") hoặc layer 0. Màu, nét, độ dày gán riêng trở về ByLayer, trừ chỗ bản vẽ sẽ in khác đi (nét đậm vẫn đậm, nét đứt vẫn đứt; `keep_look: false` lấy độ dày của chuẩn). Layer rỗng bị purge; layer 0 trong khối, Defpoints và layer xref giữ nguyên. Luôn chạy thử trước (bảng chuyển layer theo từng layer, xuất CSV để sửa trong Excel rồi đưa lại bằng `mapping_csv`); `apply: true` làm trong một bước Undo và kiểm lại không mất đối tượng nào; `files` + `out_dir` làm nhiều bản vẽ một lúc, lưu thành bản mới (không bao giờ ghi đè file gốc). Trên 13 bản vẽ thật của các văn phòng khác: 1 487 layer còn 334, không mất đối tượng, tờ in không đổi. Phương pháp và giới hạn: [`docs/layer-standard.vi.md`](docs/layer-standard.vi.md).
@@ -134,6 +152,12 @@ Bản vẽ do bản nào tạo cũng giữ cùng dữ liệu view, nên bản n�
     - kết cấu: dầm B2./GB./RB., móng F1.
   - Tên phòng đặt bằng ngôn ngữ nào cũng được nhận: BEDROOM, KITCHEN, BATHROOM, OFFICE cũng như PHÒNG NGỦ, BẾP, WC, VĂN PHÒNG. So khớp nguyên từ: "ĂN" không bị đọc trong "VĂN PHÒNG".
   - Đã kiểm tra bằng cách vẽ năm bộ hồ sơ mẫu bằng tiếng Anh: không còn chữ tiếng Việt nào ngoài tên do người dùng nhập.
+- **Xác nhận giả định trước khi vẽ:** tool vẽ được gọi mà không có `confirmed: true` sẽ không vẽ nếu phải tự giả định giá trị mà yêu cầu không nêu (chiều dày tường, cao độ, mái, vật liệu hoàn thiện, kích thước...). Tool trả về danh sách đó để người dùng xác nhận hoặc sửa, sau đó mới gọi lại với `confirmed: true`. Vẽ lại một hình tại chỗ (`update: true`) giữ nguyên những gì đã xác nhận. Đặt `AUTOCAD_MCP_CONFIRM=0` để tắt khi chạy kịch bản tự động.
+- **Tường bao và tường ngăn:** tường không ghi chiều dày sẽ là 200 nếu là tường bao ngoài nhà, 100 nếu là tường ngăn giữa các phòng (tự nhận ra từ mặt bằng). Đổi bằng `wall_thickness` và `partition_thickness`.
+- **Thông tin dự án nhập một lần, hiện trên mọi tờ (FIELD):** tên công trình, địa điểm, hạng mục, chủ đầu tư, đơn vị tư vấn, số hợp đồng, giai đoạn và những người ký được lưu một lần trong thuộc tính bản vẽ (DWGPROPS, mục Custom). Khung tên và tờ bìa hiện chúng bằng field. Tờ nào không ghi thì tự lấy theo bản vẽ. `update_title_blocks` với `project: {...}` (hoặc sửa DWGPROPS trong AutoCAD) đổi một lần là mọi tờ cập nhật theo. Tỷ lệ (theo viewport) và số hiệu bản vẽ (theo tên layout) vốn đã là field. Mọi giá trị và nhãn đều được co vừa ô, kể cả sau khi đổi. `check_drawing` báo giá trị nào rộng hơn ô.
+- **Mặt bằng chỉ dẫn và ký hiệu chi tiết:** `draw_key_plan` vẽ mặt bằng định vị cửa (mọi cửa có ký hiệu, bảng ký hiệu cửa: loại, kích thước, số lượng) hoặc mặt bằng hướng nhìn (ký hiệu A B C D trong mỗi phòng); `draw_detail_callout` vẽ ký hiệu chỉ dẫn chi tiết, số tờ là field của layout đó: đổi tên tờ thì ký hiệu đổi theo. Danh mục bản vẽ cũng dùng field (số hiệu, tên bản vẽ, tỷ lệ theo layout và khung tên của từng tờ) và ghi số thứ tự tờ (3/12) vào khung tên có ô TỜ.
+- **Kích thước ở mọi mặt có cửa:** mặc định mặt bằng đo mặt dưới, mặt trái, và mặt trên, mặt phải khi tường bao ở đó có cửa.
+- **Bộ hồ sơ đã đủ chưa?** `check_drawing` có thêm mục `presentation` cho bản vẽ do công cụ này vẽ: trục định vị, chuỗi kích thước ở mọi mặt có cửa, kích thước trong phòng, tên phòng, ký hiệu cửa, cốt cao độ, hướng Bắc, mặt cắt và đường cắt trên mặt bằng, mặt đứng, bảng thống kê cửa, dàn trang và danh mục bản vẽ. Mỗi mục kèm cách sửa.
 - **Các bước kiểm tra độ chính xác có sẵn:**
   - `attach_image` căn tỉ lệ ảnh scan hoặc ảnh chụp theo nhiều kích thước in trên ảnh, báo từng kích thước lệch bao nhiêu và ảnh có bị méo không. `dimension_chains` kiểm tra tổng các kích thước lẻ có bằng kích thước tổng trước khi vẽ.
   - `lighting_calc`:
@@ -148,7 +172,10 @@ Bản vẽ do bản nào tạo cũng giữ cùng dữ liệu view, nên bản n�
 - **Thêm hình học:**
   - Tường cong: khai `bulges` cho tường (như polyline). Cung được dựng bằng các đoạn dây ngắn, lệch khỏi cung thật tối đa 5 mm, nên mặt đứng, diện tích phòng và khối lượng đều tính theo. Cửa trên tường cong nằm trên một đoạn thẳng riêng.
   - Mái hông (`type: "hip"`): mặt đứng từ mọi phía, mặt cắt ở vị trí bất kỳ, diện tích theo mặt dốc kèm chiều dài sống mái và nóc.
-  - Thang chữ L (hai vế và chiếu nghỉ vuông) và thang xoắn: có trên mặt bằng và trong khối lượng (mặt bậc, cổ bậc, tay vịn, đáy thang, trừ sàn ở chân thang, khoét trần phía trên). Mặt cắt và chi tiết thang hiện chỉ vẽ thang chữ U.
+  - Thang chữ L (hai vế và chiếu nghỉ vuông) và thang xoắn: có trên mặt bằng và trong khối lượng (mặt bậc, cổ bậc, tay vịn, đáy thang, trừ sàn ở chân thang, khoét trần phía trên). Thang thẳng và thang chữ L có cả trong kết cấu (lỗ sàn tầng trên, thiết kế bản thang, bê tông, ván khuôn, cốt thép), trong mặt cắt dọc vế thang và trong `draw_stair_detail type: "straight"`; thang xoắn được khoét lỗ sàn và ghi là kết cấu thép hoặc đúc sẵn theo nhà sản xuất.
+  - Mái theo mặt phẳng: nhiều mái dốc giao nhau (nhà chữ L, chữ T) được đo đúng phần mỗi mặt dốc lộ ra, có khe mái nơi hai mái gặp nhau; mái đâm vào mái khác thì đầu đó không có phần đua; mái hông nhận `pitch_end` (hai đầu dốc hơn hoặc thoải hơn hai cạnh dài). Bảng khối lượng ghi riêng nóc mái, sống mái và khe mái theo mét dài, và `draw_roof_plan` vẽ diềm mái, nóc, sống, khe mái cùng mũi tên dốc ghi độ dốc. Giới hạn: mặt đứng vẽ trọn đường bao của từng mái (nét của mái này nhìn xuyên qua mái kia chưa được ẩn).
+  - Cấp thoát nước theo mạng ống 3D: ống ngang ở cao độ của từng hệ, đoạn xuống vòi, xi phông, ống đứng, ống thoát mưa; phụ kiện (cút, tê, thập, côn thu, đầu nối) đếm theo từng nút, theo hệ và đường kính, thay cho dòng khoán. Bảng điện đếm hộp nối, cút ống luồn và đế âm theo tuyến của từng mạch.
+  - Quy tắc đo bóc của công ty: `rules` nhận đường dẫn file JSON (`docs/rules-template.json`), và tùy chọn *Measurement rules* của extension đặt nó làm mặc định cho mọi bảng khối lượng.
 - **Bộ nội thất, những điểm rút ra từ một dự án thật:**
   - Đồ nội thất: `tv_cabinet` nhận `tv: false` (chỉ tủ thấp, không có tivi). Có thêm loại `sideboard` (tủ credenza). Bàn trà, bàn ăn có thể tròn (`shape: "round"` hoặc `diameter`; bàn ăn tròn có ghế xếp quanh).
   - Chú thích và ghi chú của mặt bằng nội thất, sàn, tường, trần được đặt cạnh mặt bằng, ngoài tường, đường kích thước và bóng trục, ở chỗ bản vẽ còn trống (nếu không thì dưới, trái hoặc trên). `notes_at` để tự đặt; kết quả trả về vùng của khối này.
@@ -181,7 +208,7 @@ Bản vẽ do bản nào tạo cũng giữ cùng dữ liệu view, nên bản n�
   - `draw_structure_plan floor=foundation` vẽ mặt bằng móng: móng đơn M1 dưới cột (nét khuất), giằng móng GM dưới tường tầng 1, kích thước và cao độ đáy móng;
   - `draw_structure_plan` vẽ mặt bằng kết cấu từng sàn (tầng 2, 3 … và mái):
     - dầm theo tường chịu lực của tầng dưới (tường dưới 150 mm xây trên sàn), tên theo sàn (D2.1 …, DM.1 cho mái), có b x h và số lượng;
-    - cột tại nút tường;
+    - cột tại các nút tường và tại chỗ mặt bằng đã vẽ cột (`columns`, `grid_columns`), cột đứng tự do có dầm nối tới cột hoặc tường thẳng hàng; cột không có dầm nào tới và góc sàn không có dầm đỡ đều được báo;
     - bề dày sàn, sàn vệ sinh và ban công hạ 50 (hatch), ô thang gạch chéo;
     - trục có ký hiệu và kích thước.
 
@@ -195,6 +222,12 @@ Bản vẽ do bản nào tạo cũng giữ cùng dữ liệu view, nên bản n�
     - các ghi chú đánh số.
 
     Mặc định theo TCVN 5574:2018, giá trị nào cũng thay được.
+- **Thép sàn, cột, móng băng và móng bè** (sau `structural_calc`):
+  - `draw_slab_rebar_plan`: thép từng sàn vẽ trên mặt bằng dầm (thép dưới hai phương, thép mũ trên dầm, thép dầm biên, thép ban công), có số hiệu, khoảng cách, chiều dài, phạm vi rải, dừng ở ô thang, kèm bảng thép của sàn đó;
+  - `draw_column_schedule`: mặt cắt từng loại cột, bảng thống kê cột (vị trí trục, cao độ, lực dọc, thép, đai, khối lượng) và chi tiết đứng có đoạn nối thép ở mỗi tầng;
+  - nền yếu không đủ cho móng đơn: móng băng hoặc móng bè có sườn, tự chọn hoặc chỉ định, có mặt bằng, chi tiết (`draw_structure_detail kind=strip | raft | foundation`), thép và khối lượng.
+
+    Tất cả là thiết kế sơ bộ, kỹ sư kết cấu kiểm tra, tính lại và ký.
 - **Chi tiết kết cấu** (`draw_structure_detail`, `rebar_schedule`): mặt cắt có thép chủ và cốt đai móc 135°, dầm nhiều nhịp (thép dưới, thép trên, thép mũ gối theo tỷ lệ nhịp, đai dày ở gối và thưa giữa nhịp, mặt cắt 1-1 và 2-2), móng đơn có lưới thép, thép chờ cột, đai và cao độ; số hiệu thép có đường dẫn, mỗi loại thanh khác nhau một số hiệu. Mỗi chi tiết trả về các dòng thống kê; `rebar_schedule` gộp thành bảng thống kê cốt thép (số thanh, tổng chiều dài, khối lượng d²/162 kg/m theo từng dòng, từng đường kính và tổng) dạng bảng trong bản vẽ và CSV. Kích thước và thép do kỹ sư kết cấu quyết định: tool vẽ, không tính toán, và cảnh báo khi thép không đủ khoảng hở.
 - **Thiết kế nội thất** (dựng từ mặt bằng của `draw_plan`; mã vật liệu giống SketchUp MCP: FL sàn, SK len, WL tường, CL trần, JN đồ gỗ đóng tại chỗ, FN nội thất rời, SN thiết bị vệ sinh, EQ thiết bị, LT đèn, mỗi mã một quy cách):
   - `draw_furniture_plan`: bản sao mặt bằng tỷ lệ 1:50 với thư viện đồ nội thất (giường, tab đầu giường, tủ áo, sofa, bàn ghế, bàn làm việc, kệ tivi, tủ bếp dưới/trên có chậu rửa và bếp, máy hút mùi, tủ lạnh, máy giặt, bồn cầu, lavabo, khu tắm đứng, bồn tắm, tủ giày, kệ sách) đặt sát một vách của phòng theo khoảng cách, thẻ mã không đè nhau, tên phòng tự dời ra chỗ trống không đè đồ và cung mở cửa, ký hiệu hướng nhìn mặt đứng A-D;
@@ -244,10 +277,15 @@ Bản vẽ do bản nào tạo cũng giữ cùng dữ liệu view, nên bản n�
   Chi tiết đồ gỗ vẫn dùng cột multileader chữ.
   Thẻ đồ nội thất và cửa hình lục giác, thẻ vật liệu hình chữ nhật. Tên mỗi hình vẽ được gạch chân, kèm "TỶ LỆ: 1/50".
   Bảng thống kê vật liệu hiện block ký hiệu của đồ và đèn cạnh mã.
-- **Layer chuyên nghiệp** (`setup_layers`): bộ layer kiến trúc kiểu AIA/NCS với nét in cho máy in đen trắng và mô tả tiếng Việt hoặc tiếng Anh: `S-GRID` (CENTER), `S-COLS`, `A-WALL` (0.5 mm), `A-WALL-PATT`, `A-DOOR`, `A-GLAZ`, `A-OPEN`, `A-FLOR-STRS`, `A-FURN`, `A-FLOR-FIXT`, `A-AREA` (không in), `A-ANNO-ROOM`, `A-ANNO-TEXT`, `A-ANNO-DIMS`, `A-ANNO-SYMB`, `A-ANNO-TTLB`, `A-ANNO-NOTE`, `A-ELEV`, `A-SECT`, `A-FLOR-CASE`, `A-CLNG`, `E-LITE`, `A-DETL`, `S-CONC`, `S-REBR`, `S-REBR-STIR`, `X-IMAGE` (không in)...; `standard="mep"` thêm các layer điện, nước (`E-LITE-SWCH`, `E-POWR`, `E-POWR-WIRE`, `E-COMM`, `P-DOMW-CWTR`, `P-DOMW-HWTR`, `P-SANR-SOIL`, `P-SANR-WAST`, `P-STRM`, `P-EQPM`...). Nếu bản vẽ đã có hệ layer riêng thì làm theo hệ đó (`draw_plan` nhận bảng đối chiếu vai trò -> tên layer).
+- **Layer chuyên nghiệp** (`setup_layers`): bộ layer kiến trúc kiểu AIA/NCS với nét in cho máy in đen trắng và mô tả tiếng Việt hoặc tiếng Anh: `S-GRID` (CENTER), `S-COLS`, `A-WALL` (0.5 mm), `A-WALL-PATT`, `A-DOOR`, `A-GLAZ`, `A-OPEN`, `A-FLOR-STRS`, `A-FURN`, `A-FLOR-FIXT`, `A-AREA` (không in), `A-ANNO-ROOM`, `A-ANNO-TEXT`, `A-ANNO-DIMS`, `A-ANNO-SYMB`, `A-ANNO-TTLB`, `A-ANNO-NOTE`, `A-ELEV`, `A-SECT`, `A-FLOR-CASE`, `A-CLNG`, `E-LITE`, `A-DETL`, `S-CONC`, `S-REBR`, `S-REBR-STIR`, `X-IMAGE` (không in)...; `standard="mep"` thêm các layer điện, nước (`E-LITE-SWCH`, `E-POWR`, `E-POWR-WIRE`, `E-COMM`, `E-CABL-TRAY`, `E-COMM-TRAY`, `P-DOMW-CWTR`, `P-DOMW-HWTR`, `P-SANR-SOIL`, `P-SANR-WAST`, `P-STRM`, `P-EQPM`...). Nếu bản vẽ đã có hệ layer riêng thì làm theo hệ đó (`draw_plan` nhận bảng đối chiếu vai trò -> tên layer).
 - **Style theo tỷ lệ in** (`setup_styles`): đơn vị mm, kiểu chữ TrueType `MCP-ARIAL` (tiếng Việt không bao giờ ra dấu `?`), kiểu kích thước `MCP-1-<tỷ lệ>` với gạch xiên kiến trúc, chữ nằm trên đường kích thước, kiểu leader, chữ trong bảng và LTSCALE.
+- **Làm việc từ bản vẽ PDF**: `import_pdf` vẽ lại một trang PDF đúng kích thước thật, đọc thẳng từ file (không dùng PDFIMPORT của AutoCAD): nét, đường tròn và mảng tô trên các layer PDF còn giữ; mọi kích thước (đường kích thước có mũi tên, gạch xiên hoặc chấm cùng đường gióng) thành DIMENSION theo một dimstyle lấy từ chính trang đó, hiện đúng số in trên bản vẽ; mọi chữ thành TEXT: chữ Việt font VNI và TCVN3 đổi sang Unicode, chữ Trung dùng SimSun, chữ của font không có bảng mã được đọc từ glyph của font. Tỷ lệ lấy từ các kích thước in trên bản vẽ (số ghi chia chiều dài đo), nếu không thì theo tỷ lệ PDF ghi lại; tờ có nhiều hình vẽ ở các tỷ lệ khác nhau thì nhập từng hình (`region`, `scale`), và các kích thước có số ghi lệch với chiều dài được liệt kê. Chữ mà bản in vẽ thành nét (font SHX) được gom thành từng khối đánh số #1, #2... trên một layer không in: Claude đọc các khối trên ảnh chụp, rồi `retype_pdf_text` thay mỗi khối bằng TEXT đúng chỗ, đúng chiều cao và chiều dài.
 - **Làm việc từ ảnh**: `view_image` cho Claude xem một file ảnh, có thể cắt phóng to một vùng (để đọc số kích thước) và lưới tọa độ pixel; `attach_image` chèn ảnh vào bản vẽ làm nền mờ trên layer `X-IMAGE`, hiệu chỉnh tỷ lệ bằng hai pixel của một kích thước đã biết và đặt đúng một điểm (ví dụ giao trục A-1); `draw_entities` nhận tọa độ pixel của ảnh (`image_handle`) để đồ lại; `screenshot` kết xuất bản vẽ ngầm (nền trắng, không đổi màn hình của bạn) để Claude so với ảnh gốc.
-- **Từ mô hình 3D**: đọc kích thước trong mô hình (ví dụ bằng SketchUp MCP) rồi vẽ lại bằng `draw_plan`, hoặc `import_drawing` một file DWG/DXF 2D xuất ra (mặt bằng, mặt cắt, mặt đứng) với tiền tố layer, rồi làm sạch và ghi chú.
+- **Từ mô hình 3D**: đọc kích thước trong mô hình (ví dụ bằng SketchUp MCP) rồi vẽ lại bằng `draw_plan`, hoặc `import_drawing` một file DWG/DXF 2D xuất ra (mặt bằng, mặt cắt, mặt đứng) với tiền tố layer, rồi làm sạch và ghi chú. Đồ nội thất của mô hình SketchUp: `plan_symbols` của SketchUp MCP xuất mỗi loại đồ thành một ký hiệu mặt bằng, `insert_plan_symbols` biến mỗi loại thành một block và chèn từng món đúng vị trí, góc xoay, lật, trên A-FURN, A-FLOR-CASE, A-FLOR-FIXT hoặc A-EQPM (nét cắt ở A-FURN-CUT): không vẽ thành nét rời. Hai điểm chung của mô hình và mặt bằng (`align`, ví dụ hai giao điểm trục) cho ra độ dời và góc xoay. Khi mô hình thay đổi, `update: true` chỉ vẽ lại món được thêm, bớt, dời hoặc đổi loại, định nghĩa lại block có hình dạng thay đổi, giữ nguyên món bạn đã dời, xóa hoặc chép bằng tay, và liệt kê tất cả. `furniture_schedule` đếm block thành bảng thống kê có mã, ký hiệu, kích thước (CSV, Excel có cột đơn giá), ghi mã lên mặt bằng và so số lượng với bảng khối lượng khác theo mã hoặc theo tên. Tệp của SketchUp MCP 1.10.0 có nhiều hơn đồ nội thất, và `insert_plan_symbols` vẽ hết:
+  - phần nhà: tường và cột bị cắt có nét gạch, cửa, kính, cầu thang, mỗi thứ trên layer riêng (bỏ qua nếu bản vẽ đã có tường ở đó, trừ khi bạn yêu cầu);
+  - mặt bằng trần (`plan_symbols` với `ceiling`): đường trần, đèn, miệng gió và cao độ dạng chữ (`+2700`, trần dốc `+2400~+2700`), đặt cạnh mặt bằng, có tường và tiêu đề;
+  - các mặt đứng (`elevation_symbols`): mỗi mặt là một hình riêng có đường sàn và tiêu đề, không tính vào bảng thống kê nội thất;
+  - phần không vẽ luôn được liệt kê (`not_drawn`): món bị che khuất, cao độ không có chỗ ghi, phần mà phiên bản này chưa biết. `update: true` dùng được cho tất cả.
 - **Mọi loại đối tượng** (`draw_entities`): line, polyline có cung, hình chữ nhật, tròn, cung, ellipse, spline, điểm, text và mtext, hatch (có đảo), kích thước thẳng/xiên/góc/bán kính/đường kính, chuỗi kích thước kèm kích thước tổng, multileader, block có thuộc tính (cả từ file DWG), bảng. Một lô là một bước Undo; nếu một đối tượng sai thì không vẽ gì và lỗi chỉ rõ đối tượng nào.
 - **Sửa** theo handle: di chuyển, sao chép (lặp), xoay, tỷ lệ, đối xứng, mảng chữ nhật/tròn, offset (về phía một điểm hoặc hai bên), phá khối (giữ giá trị thuộc tính); đổi thuộc tính, nội dung chữ, giá trị attribute.
 - **Khối lượng** (`quantity_takeoff`): theo layer, block hoặc loại: số lượng, chiều dài (m), diện tích đường bao kín (m²), diện tích hatch (m²), số block kèm thống kê giá trị thuộc tính; xuất CSV cho Excel (`csv_format=semicolon` cho Excel cài định dạng Việt Nam/châu Âu: dấu `;` và phẩy thập phân).
@@ -267,7 +305,7 @@ Bản vẽ do bản nào tạo cũng giữ cùng dữ liệu view, nên bản n�
   - Khung nhìn khóa ở tỷ lệ chuẩn tự chọn cho vừa, đặt phía trên hoặc bên trái khung tên, chỗ nào chứa vừa hình vẽ (cảnh báo nếu tỷ lệ đã chọn làm cắt mất hình). `export_pdf` in các layout ra một file PDF nhiều trang (layout khác khổ giấy thì mỗi khổ một file, ví dụ `bo_A3.pdf`, `bo_A1.pdf`), hoặc in một vùng model space theo tỷ lệ.
 - **Xuất file** (`save_drawing`, `screenshot save_path`): DWG 2018/2013/2010/2007/2004/2000 và DXF; `copy=true` (mặc định khi lưu bản cũ hoặc DXF) ghi một bản sao để gửi đi, bản vẽ đang mở giữ nguyên, ngược lại là Save As; ảnh PNG của bản vẽ tới 4096 px.
 - **`run_lisp`**: khi không có tool phù hợp, Claude chạy AutoLISP (kết quả trả về dạng JSON) trong một nhóm Undo. Code không ghi ra đĩa nên AutoCAD không hỏi bảo mật (SECURELOAD).
-- **Mỗi lần sửa bản vẽ là một bước Undo** (`MCP_<TÊN TOOL>` trong danh sách Undo của AutoCAD).
+- **Mỗi lần sửa bản vẽ là một bước Undo** (`MCP_<TÊN TOOL>` trong danh sách Undo của AutoCAD). Sửa khung tên (`update_title_blocks`) cũng là một bước: thuộc tính bản vẽ, thuộc tính khung tên từng tờ, lệnh REGEN để hiện giá trị mới và bước co chữ vừa ô (với bridge bản cũ hơn thì vài bước). Một tờ hay tờ bìa ghi thông tin dự án mới, và danh mục bản vẽ có đánh số tờ (3/12), thêm một bước: khung tên trước, rồi đến phần được vẽ.
 - **Lệnh trong AutoCAD**: `SRMCPSTATUS`, `SRMCPSTART`, `SRMCPSTOP`, `SRMCPPORT`, `SRMCPLOG`.
 
 ## Cách hoạt động
@@ -276,7 +314,7 @@ Bản vẽ do bản nào tạo cũng giữ cùng dữ liệu view, nên bản n�
 Claude Desktop
     |  MCP qua stdio
     v
-srautocad-mcp-1.0.0.mcpb        server MCP Node.js, chạy trên Node có sẵn trong Claude Desktop
+srautocad-mcp-1.10.0.mcpb        server MCP Node.js, chạy trên Node có sẵn trong Claude Desktop
     |  mỗi lệnh một yêu cầu JSON, TCP 127.0.0.1:9878 (chỉ trong máy)
     v
 SRAutoCAD MCP Bridge               add-in .NET trong AutoCAD (bundle tự nạp), chạy lệnh trên luồng chính của AutoCAD
@@ -295,9 +333,9 @@ Bridge chạy bên trong AutoCAD (không điều khiển qua COM từ bên ngoà
 
 ## Cài đặt
 
-1. **Cài extension vào Claude Desktop**: tải `srautocad-mcp-1.0.0.mcpb` và `SRAcadMcpBridge-1.0.0.bundle.zip` ở [bản phát hành mới nhất](https://github.com/2ez4gcx/srautocad-mcp/releases/latest), rồi vào *Settings > Extensions*, kéo thả file `.mcpb` vào cửa sổ (hoặc *Advanced settings > Install Extension...*), bấm *Install*. Bản build chưa ký số nên Claude Desktop có thể cảnh báo. Nếu đang cài cả AutoCAD MCP gốc, tắt một trong hai extension ở *Settings > Extensions* để tool không bị liệt kê hai lần.
-2. **Cài bridge vào AutoCAD**: trong một cuộc trò chuyện mới, nhờ Claude *"Cài SRAutoCAD MCP Bridge vào AutoCAD"* (tool `install_autocad_bridge`). Tool chép `SRAcadMcpBridge.bundle` vào `%APPDATA%\Autodesk\ApplicationPlugins`, AutoCAD tự nạp khi khởi động. Cài tay: giải nén `SRAcadMcpBridge-1.0.0.bundle.zip` vào thư mục đó.
-3. **Khởi động lại AutoCAD.** Add-in chưa được ký số: khi AutoCAD hỏi về `SRAcadMcpBridge-1.0.0-<hash>.dll`, chọn **Always Load**. Mỗi bản bridge mới là một file mới nên sau khi cập nhật AutoCAD sẽ hỏi lại một lần. (Muốn không bao giờ bị hỏi, có thể thêm thư mục bundle vào *Options > Files > Trusted Locations* nếu chính sách IT cho phép.) Gõ `SRMCPSTATUS` trong AutoCAD, phải thấy `SRAutoCAD MCP Bridge v1.4.0: RUNNING on 127.0.0.1:9878`. Sau đó nhờ Claude *"Ping AutoCAD"*.
+1. **Cài extension vào Claude Desktop**: tải `srautocad-mcp-1.10.0.mcpb` và `SRAcadMcpBridge-1.10.0.bundle.zip` ở [bản phát hành mới nhất](https://github.com/2ez4gcx/srautocad-mcp/releases/latest), rồi vào *Settings > Extensions*, kéo thả file `.mcpb` vào cửa sổ (hoặc *Advanced settings > Install Extension...*), bấm *Install*. Bản build chưa ký số nên Claude Desktop có thể cảnh báo. Các bản 1.2.1-1.3.0 mang tên *Construction AutoCAD MCP*: nếu extension đó đang cài, gỡ nó ở *Settings > Extensions* để tool không bị liệt kê hai lần.
+2. **Cài bridge vào AutoCAD**: trong một cuộc trò chuyện mới, nhờ Claude *"Cài SRAutoCAD MCP Bridge vào AutoCAD"* (tool `install_autocad_bridge`). Tool chép `SRAcadMcpBridge.bundle` vào `%APPDATA%\Autodesk\ApplicationPlugins`, AutoCAD tự nạp khi khởi động. Cài tay: giải nén `SRAcadMcpBridge-1.10.0.bundle.zip` vào thư mục đó.
+3. **Khởi động lại AutoCAD.** Add-in chưa được ký số: khi AutoCAD hỏi về `SRAcadMcpBridge-1.10.0-<hash>.dll`, chọn **Always Load**. Mỗi bản bridge mới là một file mới nên sau khi cập nhật AutoCAD sẽ hỏi lại một lần. (Muốn không bao giờ bị hỏi, có thể thêm thư mục bundle vào *Options > Files > Trusted Locations* nếu chính sách IT cho phép.) Gõ `SRMCPSTATUS` trong AutoCAD, phải thấy `SRAutoCAD MCP Bridge v1.10.0: RUNNING on 127.0.0.1:9878`. Sau đó nhờ Claude *"Ping AutoCAD"*.
 
 Tùy chọn ở *Settings > Extensions > AutoCAD MCP > Configure*: cổng bridge (mặc định 9878; nếu đổi thì gõ `SRMCPPORT` trong AutoCAD cho khớp) và thời gian chờ mỗi lệnh (mặc định 120 giây).
 

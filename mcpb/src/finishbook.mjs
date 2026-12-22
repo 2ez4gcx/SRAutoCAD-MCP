@@ -17,12 +17,12 @@ const KINDS = {
   vi: {
     floor: 'sàn', landing: 'chiếu nghỉ, chiếu tới', ceiling: 'trần (mặt phẳng)', ceiling_drop: 'trần (mặt đứng giật cấp)', soffit: 'đáy sàn, đáy thang', wall: 'tường',
     splashback: 'ốp bếp', column: 'má cột, cột giữa phòng', skirting: 'len chân tường', tread: 'mặt bậc', riser: 'cổ bậc', stair_skirting: 'len theo bậc', handrail: 'tay vịn, lan can thang', railing: 'lan can ban công',
-    waterproof: 'chống thấm', screed: 'láng tạo dốc', roof: 'mái bằng', roof_pitched: 'mái dốc', exterior: 'tường ngoài', parapet_top: 'đỉnh tường chắn',
+    waterproof: 'chống thấm', screed: 'láng tạo dốc', roof: 'mái bằng', roof_pitched: 'mái dốc', roof_line: 'nóc, sống, khe mái', exterior: 'tường ngoài', parapet_top: 'đỉnh tường chắn',
   },
   en: {
     floor: 'floor', landing: 'landing', ceiling: 'ceiling (flat)', ceiling_drop: 'ceiling (drop face)', soffit: 'soffit', wall: 'wall', column: 'column faces', splashback: 'splashback', skirting: 'skirting',
     tread: 'treads', riser: 'risers', stair_skirting: 'stepped skirting', handrail: 'handrail, guard', railing: 'balcony railing', waterproof: 'waterproofing', screed: 'screed to falls',
-    roof: 'flat roof', roof_pitched: 'pitched roof', exterior: 'outer wall', parapet_top: 'parapet top',
+    roof: 'flat roof', roof_pitched: 'pitched roof', roof_line: 'ridges, hips, valleys', exterior: 'outer wall', parapet_top: 'parapet top',
   },
 };
 // the parameters of a stair on the stair sheet: the stair faces refer to them ({n1} ... in the link of a face)

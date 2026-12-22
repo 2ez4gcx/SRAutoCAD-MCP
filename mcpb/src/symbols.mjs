@@ -11,6 +11,8 @@ const tri = (a, b, c) => [{ type: 'polyline', points: [a, b, c], closed: true },
 /** Width (paper mm) of a tag box holding n capitals of height h. */
 const tagWidth = (n, h) => n * 0.95 * h + 1.2 * h;
 
+const box = (x0, y0, x1, y1) => ({ type: 'polyline', points: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], closed: true });
+
 const FIXED = {
   MCP_TRUC: {
     description: 'Ký hiệu trục / grid bubble',
@@ -146,6 +148,133 @@ const FIXED = {
   MCP_E_OC_CN: {
     description: 'Ổ cắm chống nước có nắp / weatherproof socket',
     entities: [...dome(1.6), { type: 'hatch', boundary: domePts(1.6), pattern: 'SOLID' }],
+    attributes: [],
+  },
+  // air conditioning and ventilation at real size (mm): x points into the room (wall units, hoods) or along the air
+  MCP_M_TREO: {
+    description: 'Dàn lạnh treo tường 9000-12000 BTU / wall unit',
+    entities: [box(0, -450, 230, 450), ...[60, 110, 160].map((x) => ({ type: 'line', from: [x, -380], to: [x, 380] }))],
+    attributes: [],
+  },
+  MCP_M_TREO_L: {
+    description: 'Dàn lạnh treo tường 18000-24000 BTU / wall unit',
+    entities: [box(0, -550, 250, 550), ...[65, 120, 175].map((x) => ({ type: 'line', from: [x, -470], to: [x, 470] }))],
+    attributes: [],
+  },
+  MCP_M_CASSETTE: {
+    description: 'Dàn lạnh cassette âm trần / ceiling cassette',
+    entities: [box(-475, -475, 475, 475), box(-270, -270, 270, 270), ...[[1, 0], [0, 1], [-1, 0], [0, -1]].map(([a, b]) => ({ type: 'line', from: [a * 390 - b * 300, b * 390 + a * 300], to: [a * 390 + b * 300, b * 390 - a * 300] }))],
+    attributes: [],
+  },
+  MCP_M_AM_TRAN: {
+    description: 'Dàn lạnh âm trần nối ống gió / ducted unit',
+    entities: [box(-350, -550, 350, 550), { type: 'line', from: [-350, -550], to: [350, 550] }, { type: 'line', from: [-350, 550], to: [350, -550] }],
+    attributes: [],
+  },
+  MCP_M_NONG: {
+    description: 'Dàn nóng điều hòa / outdoor unit',
+    entities: [box(-160, -425, 160, 425), { type: 'line', from: [60, -330], to: [60, 130] }, { type: 'circle', center: [-40, -100], radius: 90 }, { type: 'line', from: [-160, 230], to: [160, 230] }],
+    attributes: [],
+  },
+  MCP_M_MG_CAP: {
+    description: 'Miệng gió cấp khuếch tán 600x600 / supply diffuser',
+    entities: [box(-300, -300, 300, 300), box(-190, -190, 190, 190), box(-80, -80, 80, 80), ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b]) => ({ type: 'line', from: [a * 80, b * 80], to: [a * 300, b * 300] }))],
+    attributes: [],
+  },
+  MCP_M_MG_HOI: {
+    description: 'Miệng gió hồi 600x600 / return grille',
+    entities: [box(-300, -300, 300, 300), ...[-200, -100, 0, 100, 200].map((y) => ({ type: 'line', from: [-300, y], to: [300, y] }))],
+    attributes: [],
+  },
+  MCP_M_MG_30: {
+    description: 'Miệng cấp gió tươi 300x300 / fresh air grille',
+    entities: [box(-150, -150, 150, 150), { type: 'line', from: [-150, -150], to: [150, 150] }, { type: 'line', from: [-150, 150], to: [150, -150] }],
+    attributes: [],
+  },
+  MCP_M_CHUP: {
+    description: 'Chụp thải gió ngoài tường / wall outlet cap',
+    entities: [{ type: 'polyline', points: [[0, -110], [0, 110], [110, 70], [110, -70]], closed: true }],
+    attributes: [],
+  },
+  MCP_M_QUAT_HUT: {
+    description: 'Quạt hút âm trần / ceiling extract fan',
+    entities: [box(-150, -150, 150, 150), { type: 'circle', center: [0, 0], radius: 110 }, { type: 'line', from: [-78, -78], to: [78, 78] }, { type: 'line', from: [-78, 78], to: [78, -78] }],
+    attributes: [],
+  },
+  MCP_M_HUT_MUI: {
+    description: 'Máy hút mùi bếp / kitchen hood',
+    entities: [box(-350, -250, 350, 250), box(-120, -100, 120, 100), { type: 'line', from: [-350, -250], to: [-120, -100] }, { type: 'line', from: [350, -250], to: [120, -100] }, { type: 'line', from: [350, 250], to: [120, 100] }, { type: 'line', from: [-350, 250], to: [-120, 100] }],
+    attributes: [],
+  },
+  MCP_M_QUAT_ONG: {
+    description: 'Quạt nối ống gió / in-line fan',
+    entities: [box(-250, -200, 250, 200), { type: 'circle', center: [0, 0], radius: 150 }, { type: 'polyline', points: [[-75, -130], [150, 0], [-75, 130]], closed: true }],
+    attributes: [],
+  },
+  // fire protection, paper mm
+  MCP_F_KHOI: {
+    description: 'Đầu báo khói / smoke detector',
+    entities: [box(-1.8, -1.8, 1.8, 1.8), { type: 'polyline', points: [[-1.1, -1], [-0.4, 1], [0.4, -1], [1.1, 1]] }],
+    attributes: [],
+  },
+  MCP_F_NHIET: {
+    description: 'Đầu báo nhiệt / heat detector',
+    entities: [box(-1.8, -1.8, 1.8, 1.8), { type: 'line', from: [0, 1.1], to: [0, -0.4] }, { type: 'circle', center: [0, -0.8], radius: 0.4 }],
+    attributes: [],
+  },
+  MCP_F_NUT: {
+    description: 'Nút ấn báo cháy / manual call point',
+    entities: [box(0, -1.6, 3.2, 1.6), { type: 'circle', center: [1.6, 0], radius: 0.9 }, { type: 'circle', center: [1.6, 0], radius: 0.35 }],
+    attributes: [],
+  },
+  MCP_F_CHUONG: {
+    description: 'Chuông, đèn báo cháy / sounder with strobe',
+    entities: [{ type: 'line', from: [0, -1.8], to: [0, 1.8] }, { type: 'arc', start: [0, -1.8], mid: [1.8, 0], end: [0, 1.8] }, { type: 'line', from: [1.8, 0], to: [3, 0] }, { type: 'line', from: [2.4, 0.9], to: [3, 0] }, { type: 'line', from: [2.4, -0.9], to: [3, 0] }],
+    attributes: [],
+  },
+  MCP_F_TU: {
+    description: 'Tủ trung tâm báo cháy / fire alarm panel',
+    entities: [box(0, -4, 2.4, 4), box(0.5, 0.6, 1.9, 3.2), { type: 'line', from: [0, 0], to: [2.4, 0] }],
+    attributes: [],
+  },
+  MCP_F_SPK: {
+    description: 'Đầu phun sprinkler hướng xuống / pendent sprinkler',
+    entities: [{ type: 'circle', center: [0, 0], radius: 1.1 }, { type: 'line', from: [-1.7, 0], to: [1.7, 0] }, { type: 'line', from: [0, -1.7], to: [0, 1.7] }],
+    attributes: [],
+  },
+  MCP_F_BINH: {
+    description: 'Bình chữa cháy / fire extinguisher',
+    entities: [{ type: 'polyline', points: [[0.4, -1.3], [2.8, -1.3], [2.8, 1.3], [0.4, 1.3]], closed: true }, { type: 'hatch', boundary: [[0.4, -1.3], [2.8, -1.3], [2.8, 1.3]], pattern: 'SOLID' }],
+    attributes: [],
+  },
+  MCP_F_HONG: {
+    description: 'Tủ chữa cháy vách tường / hose cabinet',
+    entities: [box(0, -3, 2.2, 3), { type: 'line', from: [0, -3], to: [2.2, 3] }, { type: 'hatch', boundary: [[0, -3], [2.2, -3], [2.2, 3]], pattern: 'SOLID' }],
+    attributes: [],
+  },
+  MCP_F_LOI_RA: {
+    description: 'Đèn EXIT trên cửa thoát / exit sign over the way out',
+    entities: [box(0, -2.8, 2, 2.8), { type: 'line', from: [1.7, 0], to: [0.3, 0] }, { type: 'line', from: [0.9, 0.6], to: [0.3, 0] }, { type: 'line', from: [0.9, -0.6], to: [0.3, 0] }],
+    attributes: [],
+  },
+  MCP_F_EXIT_P: {
+    description: 'Đèn chỉ hướng thoát nạn, mũi tên bên kia / direction sign, the other way',
+    entities: [box(0, -2.8, 2, 2.8), { type: 'line', from: [1, 1.8], to: [1, -1.8] }, { type: 'line', from: [0.4, -1.1], to: [1, -1.8] }, { type: 'line', from: [1.6, -1.1], to: [1, -1.8] }],
+    attributes: [],
+  },
+  MCP_F_EXIT: {
+    description: 'Đèn chỉ hướng thoát nạn / direction sign to the way out',
+    entities: [box(0, -2.8, 2, 2.8), { type: 'line', from: [1, -1.8], to: [1, 1.8] }, { type: 'line', from: [0.4, 1.1], to: [1, 1.8] }, { type: 'line', from: [1.6, 1.1], to: [1, 1.8] }],
+    attributes: [],
+  },
+  MCP_F_SU_CO: {
+    description: 'Đèn chiếu sáng sự cố / emergency light',
+    entities: [box(0, -1.6, 1.4, 1.6), { type: 'circle', center: [2.2, 0.9], radius: 0.6 }, { type: 'circle', center: [2.2, -0.9], radius: 0.6 }],
+    attributes: [],
+  },
+  MCP_F_VAN: {
+    description: 'Van chặn có giám sát, công tắc dòng chảy / supervised valve with flow switch',
+    entities: [{ type: 'polyline', points: [[-2, -1.2], [2, 1.2], [2, -1.2], [-2, 1.2]], closed: true }, { type: 'line', from: [0, 0], to: [0, 1.8] }, { type: 'circle', center: [0, 2.6], radius: 0.8 }],
     attributes: [],
   },
   MCP_E_DH: {

@@ -24,6 +24,7 @@
 // of a column that stands out of a wall or free in a room, with the wall finish of the room). The reveals (má
 // cửa) are additions of the wall or exterior face they open in (kind: reveal, with the perimeter and the depth);
 // revealFaces lists them as records of their own.
+import { roofModel } from './roofs.mjs';
 import { ROOM } from './standards.mjs';
 import { buildModel, FLOOR_DEFAULTS } from './elevation.mjs';
 import {
@@ -58,7 +59,7 @@ const sum = (list, f) => list.reduce((s, x) => s + f(x), 0);
 // clear height under which a flight needs the ceiling open above it
 const HEADROOM = 2000;
 const KIND_ORDER = ['floor', 'landing', 'tread', 'riser', 'ceiling', 'ceiling_drop', 'soffit', 'wall', 'column', 'splashback', 'skirting', 'stair_skirting', 'handrail', 'railing', 'waterproof', 'screed',
-  'exterior', 'parapet_top', 'roof', 'roof_pitched'];
+  'exterior', 'parapet_top', 'roof', 'roof_pitched', 'roof_line'];
 
 const WORDS = {
   vi: {
@@ -785,7 +786,25 @@ export function floorSurfaces({ spec, rooms = {}, finishes = {}, items = [], flo
       // ---- roofs: a flat roof over the full-height walls of the floor (the stair tower) to its edge; a pitched roof
       // by its true area on the slope, overhang included
       const full = M.walls.some((w) => w.height === undefined);
+      // the pitched roofs by their planes: each slope where it is the roof (a slope under another roof is not), with
+      // the ridges, hips and valleys
+      const pitched = M.roofs.filter((Rf) => Rf.type !== 'flat');
+      if (pitched.length) {
+        const RM = roofModel(pitched);
+        pitched.forEach((Rf, i) => {
+          for (const F of RM.faces.filter((x) => x.roof === i && x.plan > 1e-9)) {
+            face({ room: t.roof, kind: 'roof_pitched', code: 'PITCH', what: `${t.slope} ${nf(F.pitch, en)}° (${en ? 'plan' : 'mặt bằng'} x 1/cos)`, L: r6(F.plan), H: r6(1 / Math.cos(F.pitch * DEG)), pitch: F.pitch });
+          }
+        });
+        const LN = en ? { ridge: 'ridge', hip: 'hips', valley: 'valleys' } : { ridge: 'nóc mái', hip: 'sống mái', valley: 'khe mái' };
+        for (const kind of ['ridge', 'hip', 'valley']) {
+          const len = RM.lines.filter((l) => l.kind === kind).reduce((s, l) => s + l.length, 0);
+          if (len > 1e-6) face({ room: t.roof, kind: 'roof_line', code: kind.toUpperCase(), unit: 'm', what: LN[kind], L: r6(len), H: 1 });
+        }
+        if (!spec.roofs) assumed.push(...M.assumed.filter((a) => String(a.item).startsWith('roofs')));
+      }
       M.roofs.forEach((Rf, i) => {
+        if (Rf.type !== 'flat') return;
         const [[x0, y0], [x1, y1]] = Rf.region, ov = Rf.overhang;
         if (Rf.type === 'flat') {
           if (!(Array.isArray(spec.roofs?.[i]?.region) || (top && full))) return;

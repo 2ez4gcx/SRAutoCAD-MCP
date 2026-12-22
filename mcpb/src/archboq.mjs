@@ -20,7 +20,7 @@ const SECTIONS = {
   en: { floor: 'I. FLOOR AND WALL TILES, SKIRTING', paint: 'II. SKIM COAT AND PAINT', ceiling: 'III. CEILINGS', water: 'IV. WATERPROOFING, ROOF', stair: 'V. STAIRS, RAILINGS', doors: 'VI. DOORS AND WINDOWS' },
 };
 // the order of the rows of a section (the others: by their code)
-const ORDER = { paint: ['CEIL', 'PUT', 'IN', 'OUT', 'SLAB'], water: ['WET', 'BALC', 'TERR', 'SCREED', 'ROOF', 'PITCH'], stair: ['TREAD', 'RISER', 'SKIRT', 'RAIL', 'BALRAIL'] };
+const ORDER = { paint: ['CEIL', 'PUT', 'IN', 'OUT', 'SLAB'], water: ['WET', 'BALC', 'TERR', 'SCREED', 'ROOF', 'PITCH', 'RIDGE', 'HIP', 'VALLEY'], stair: ['TREAD', 'RISER', 'SKIRT', 'RAIL', 'BALRAIL'] };
 const T = {
   vi: {
     tile: 'Lát nền', putIn: 'Bả matit tường trong', paintIn: 'Sơn tường trong 1 nước lót, 2 nước phủ', paintOut: 'Bả matit, sơn tường ngoài 1 nước lót, 2 nước phủ',
@@ -98,6 +98,8 @@ export function finishQuantities({ floors, spec, lang = 'vi', ground = null, rul
       case 'screed': put('water', 'SCREED', t.screed, 'm²', f); break;
       case 'roof': put('water', 'ROOF', t.roof, 'm²', f); break;
       case 'roof_pitched': put('water', 'PITCH', t.pitch, 'm²', f); break;
+      // the caps of the ridges and hips, the valley gutters of roofs that meet
+      case 'roof_line': put('water', f.code, f.what, 'md', f); break;
       // the floor of a stair room (the landing at the foot or at the head of the stair) is the stone of the treads
       case 'tread': case 'landing': put('stair', 'TREAD', t.tread, 'm²', f); break;
       case 'riser': put('stair', 'RISER', t.riser, 'm²', f); break;

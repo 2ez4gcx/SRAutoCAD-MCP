@@ -88,12 +88,15 @@ STT;HẠNG MỤC;ĐƠN VỊ;KHỐI LƯỢNG;DIỄN GIẢI
 35;Dây Cu/PVC 2x6+E4;m;18,15;16,5 x 1,1
 36;Cu/XLPE/PVC 2x16 + E10 (công tơ - tủ tổng);m;15;
 37;Ống luồn dây PVC D20 (theo tuyến dây);m;1113,44;1012,22 x 1,1
-38;Cáp mạng Cat6, cáp truyền hình RG6;m;77,92;
+38;Hộp nối dây âm sàn (chỗ tuyến rẽ xuống công tắc, ổ cắm rồi đi tiếp);cái;61;đếm theo tuyến của từng mạch
+39;Cút ống luồn D20 (sàn xuống tường, tại mỗi thiết bị trên tường);cái;68;đếm theo tuyến của từng mạch
+40;Đế âm tường cho công tắc, ổ cắm;cái;68;
+41;Cáp mạng Cat6, cáp truyền hình RG6;m;77,92;
 ;TIẾP ĐỊA;;;
-39;Cọc thép mạ đồng D16 L=2,4m;cái;3;
-40;Cáp đồng trần 25mm²;m;10;
-41;Dây tiếp địa Cu/PVC 1x16mm² (hệ tiếp địa - tủ tổng);m;10;
-42;Hộp kiểm tra tiếp địa;cái;1;
+42;Cọc thép mạ đồng D16 L=2,4m;cái;3;
+43;Cáp đồng trần 25mm²;m;10;
+44;Dây tiếp địa Cu/PVC 1x16mm² (hệ tiếp địa - tủ tổng);m;10;
+45;Hộp kiểm tra tiếp địa;cái;1;
 
 XÁC NHẬN
 CHỨC DANH;HỌ VÀ TÊN;CHỨNG CHỈ HÀNH NGHỀ SỐ;CHỮ KÝ;NGÀY

@@ -1086,6 +1086,19 @@ export function electricalQuantities(design, { lang = 'vi', allowance = 0.1 } = 
   row(design.main.cable + (en ? ' (meter to main board)' : ' (công tơ - tủ tổng)'), 'm', 15);
   const total = [...cab.values()].reduce((s, m) => s + m, 0);
   row(en ? 'PVC conduit D20 (one per cable run)' : 'Ống luồn dây PVC D20 (theo tuyến dây)', 'm', r2(total * (1 + allowance)), `${nm(r2(total))} x ${nm(1 + allowance)}`);
+  // the fittings of the conduit counted along the routes: each circuit runs in the slab from its board from device to
+  // device. A light is wired at the light (its own terminal, no box); a switch or socket is reached by a drop down the
+  // wall: an elbow at the slab and a back box in the wall, and where the run goes on to the next device it branches
+  // there in a junction box
+  const circuits = design.boards.flatMap((B) => B.circuits);
+  const onWall = (d) => !LIGHT_KINDS.includes(d.kind) && d.kind !== 'ac' && d.kind !== 'heater' && d.kind !== 'pump';
+  const boxes = circuits.reduce((t, C) => t + C.devices.filter((d, i) => onWall(d) && i < C.devices.length - 1).length, 0);
+  const wallDevs = circuits.reduce((t, C) => t + C.devices.filter(onWall).length, 0);
+  if (boxes) row(en ? 'Junction box in the slab (where a run branches down to a switch or socket and goes on)' : 'Hộp nối dây âm sàn (chỗ tuyến rẽ xuống công tắc, ổ cắm rồi đi tiếp)', pcs, boxes, en ? 'counted along the routes of the circuits' : 'đếm theo tuyến của từng mạch');
+  if (wallDevs) {
+    row(en ? 'Conduit elbow D20 (slab to wall, at each wall device)' : 'Cút ống luồn D20 (sàn xuống tường, tại mỗi thiết bị trên tường)', pcs, wallDevs, en ? 'counted along the routes of the circuits' : 'đếm theo tuyến của từng mạch');
+    row(en ? 'Back box for switches and sockets' : 'Đế âm tường cho công tắc, ổ cắm', pcs, wallDevs);
+  }
   const comm = all.filter((d) => d.kind === 'data' || d.kind === 'tv');
   if (comm.length) {
     const lenComm = design.floors.reduce((s, F) => {

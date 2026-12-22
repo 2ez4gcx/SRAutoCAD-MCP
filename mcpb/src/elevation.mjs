@@ -4,8 +4,9 @@
 //   - view space: the viewer looks along v; u = horizontal position (to the viewer's right), w = depth (away from viewer)
 //   - visibility: the nearest wall/column face wins along u; roofs, columns and facade pieces hide what is behind them
 //     (line segments are clipped against the convex silhouettes of every nearer element)
-import { buildWalls, findSegment, gridList, num, openingSpan, PlanError, pt, rectAround, segRect, uStairGeom } from './plan.mjs';
-import { dimStyleName, ROLE, TEXT_STYLE, viewTitle } from './standards.mjs';
+import { buildWalls, defaultThickness, findSegment, gridList, num, openingSpan, PlanError, pt, rectAround, segRect, stairWells, straightFlights, uStairGeom, wallRoles } from './plan.mjs';
+import { dimStyleName, getDrawingLanguage, ROLE, TEXT_STYLE, viewTitle } from './standards.mjs';
+import { roofTopAt } from './roofs.mjs';
 import { sym, tagSym } from './symbols.mjs';
 
 const add = (a, b) => [a[0] + b[0], a[1] + b[1]];
@@ -90,6 +91,8 @@ export function buildModel(spec) {
     return {
       type, ridge: r.ridge === 'x' ? 'x' : r.ridge === 'y' ? 'y' : (Math.abs(reg[1][0] - reg[0][0]) >= Math.abs(reg[1][1] - reg[0][1]) ? 'x' : 'y'),
       pitch: num(r.pitch ?? (type === 'flat' ? 0 : 30), `${name}.pitch`, { min: 0 }),
+      // a hip roof whose ends are steeper (or flatter) than its long sides
+      ...(type === 'hip' && r.pitch_end !== undefined ? { pitch_end: num(r.pitch_end, `${name}.pitch_end`, { positive: true }) } : {}),
       overhang: num(r.overhang ?? (type === 'flat' ? 0 : 500), `${name}.overhang`, { min: 0 }),
       thickness: num(r.thickness ?? (type === 'flat' ? 120 : 150), `${name}.thickness`, { positive: true }),
       parapet: num(r.parapet ?? (type === 'flat' ? 600 : 0), `${name}.parapet`, { min: 0 }),
@@ -125,7 +128,14 @@ export function floorsOf(spec) {
     const height = num(f.height ?? (i === 0 ? FLOOR_DEFAULTS.first : FLOOR_DEFAULTS.upper), `${name}.height`, { positive: true });
     if (i > 0 && f.level !== undefined) level = num(f.level, `${name}.level`);
     const inherit = (k) => (f[k] === undefined || f[k] === 'below' ? (prev ? prev.spec[k] : undefined) : f[k]);
-    const walls = [...(inherit('walls') || [])];
+    // walls taken from the floor below keep the thickness they have there (a wall is outer or a partition by the
+    // rooms of the floor that defines it, not by those of each floor above)
+    const fromBelow = prev && (f.walls === undefined || f.walls === 'below');
+    let walls = [...(inherit('walls') || [])];
+    if (fromBelow && walls.some((w) => w?.thickness == null)) {
+      const td = defaultThickness(prev.spec, wallRoles(prev.spec));
+      walls = walls.map((w, k) => (w?.thickness == null ? { ...w, thickness: td(k) } : w));
+    }
     if (f.parapet) {
       if (!prev) throw new PlanError(`${name}.parapet: the ground floor has no floor below`);
       const ids = f.parapet.walls;
@@ -144,6 +154,15 @@ export function floorsOf(spec) {
       sections: i === 0 ? (f.sections ?? shared.sections ?? []) : (f.sections ?? []),
       stairs_below: prev ? prev.spec.stairs.filter((st) => st.type === 'u').map((st) => ({ ...st, height: prev.height })) : [],
     };
+    // the wells the straight, L and spiral stairs of the floor below open in this floor's slab
+    if (prev) {
+      try {
+        const wells = stairWells(prev.spec.stairs, prev.height);
+        if (wells.length) fs.wells_below = wells;
+      } catch {
+        // a stair the plan of the floor below reports as wrong
+      }
+    }
     delete fs.floors;
     delete fs.parapet;
     delete fs.roof;
@@ -160,6 +179,8 @@ export function floorsOf(spec) {
 export function buildBuilding(spec) {
   return floorsOf(spec).map((f) => {
     const M = buildModel(f.spec);
+    // the roofs at their absolute levels; the walls stay relative to their floor (M.level to go between them)
+    M.level = f.level;
     for (const R of M.roofs) {
       R.base += f.level;
       R.floor = f.index;
@@ -236,9 +257,8 @@ function roofUnderside(M, p) {
     let h;
     if (R.type === 'flat') h = R.base;
     else if (R.type === 'hip') {
-      // four slopes of one pitch: the height follows the distance to the nearest eave
-      const d = Math.min(p[0] - x0, x1 - p[0], p[1] - y0, y1 - p[1]);
-      h = R.base + d * Math.tan(R.pitch * DEG) - R.thickness / Math.cos(R.pitch * DEG);
+      // the lowest of its four slopes (two pitches: the long sides and the ends), less the thickness
+      h = (roofTopAt(R, p) ?? R.base) - R.thickness / Math.cos(R.pitch * DEG);
     } else {
       const tan = Math.tan(R.pitch * DEG);
       const half = R.ridge === 'x' ? (y1 - y0) / 2 : (x1 - x0) / 2;
@@ -262,7 +282,8 @@ function wallTopAt(M, s, p) {
     if (!inside) continue;
     const edge = R.ridge === 'x' ? Math.min(Math.abs(p[0] - x0), Math.abs(p[0] - x1)) : Math.min(Math.abs(p[1] - y0), Math.abs(p[1] - y1));
     if (M.H.walls_to_roof === 'end' && edge > (s.o2 - s.o1) + 1) continue;
-    const u = roofUnderside(M, p);
+    // the roofs stand at absolute levels in a building, the wall top is relative to its floor
+    const u0 = roofUnderside(M, p), u = u0 === null ? null : u0 - (M.level ?? 0);
     if (u !== null && u > top) top = u;
   }
   return top;
@@ -456,13 +477,39 @@ function roofElement(R, V) {
     if (R.type === 'hip') {
       // A hip roof from any side: the eave across the whole front, the hips rising to the ridge (a point when the roof
       // is seen along its ridge or is square), the slope in front with its ribs.
-      const m = Math.min(u1 - u0, w1 - w0) / 2;
-      topY = R.base + m * tan;
-      sil = ccw([[u0 - ov, eaveY], [u1 + ov, eaveY], [u1 - m, topY], [u0 + m, topY]]);
-      segs.push({ a: [u0 - ov, eaveY], b: [u1 + ov, eaveY], layer: L.outline }, { a: [u0 - ov, eaveY], b: [u0 + m, topY], layer: L.outline }, { a: [u1 - m, topY], b: [u1 + ov, eaveY], layer: L.outline });
-      if (u1 - m > u0 + m + 1) segs.push({ a: [u0 + m, topY], b: [u1 - m, topY], layer: L.outline });
-      // the fascia, and the ribs of the front slope up to the hips
-      const yAt = (u) => Math.min(topY, eaveY + (Math.min(u - (u0 - ov), u1 + ov - u)) * tan);
+      // the outline: the highest point of the roof over each place across the view. One pitch: eaves, hips, ridge by
+      // formula; two pitches (pitch_end): from the planes of the roof (roofs.mjs), as the plan, sections and bills
+      let prof;
+      if (R.pitch_end === undefined) {
+        const m = Math.min(u1 - u0, w1 - w0) / 2;
+        prof = [[u0 - ov, eaveY], [u0 + m, R.base + m * tan], ...(u1 - m > u0 + m + 1 ? [[u1 - m, R.base + m * tan]] : []), [u1 + ov, eaveY]];
+      } else {
+        const N = 240, NW = 80, pts = [];
+        for (let i = 0; i <= N; i++) {
+          const u = u0 - ov + ((u1 - u0 + 2 * ov) * i) / N;
+          let z = eaveY;
+          for (let k = 0; k <= NW; k++) {
+            const w = w0 - ov + ((w1 - w0 + 2 * ov) * k) / NW;
+            const zt = roofTopAt(R, [u * V.r[0] + w * V.v[0], u * V.r[1] + w * V.v[1]]);
+            if (zt !== null && zt > z) z = zt;
+          }
+          pts.push([u, z]);
+        }
+        const sl = (a, b) => (b[1] - a[1]) / (b[0] - a[0]);
+        prof = pts.filter((q, i) => i === 0 || i === pts.length - 1 || Math.abs(sl(pts[i - 1], q) - sl(q, pts[i + 1])) > 1e-4);
+      }
+      topY = Math.max(...prof.map((q) => q[1]));
+      sil = ccw(prof);
+      segs.push({ a: [u0 - ov, eaveY], b: [u1 + ov, eaveY], layer: L.outline });
+      for (let i = 0; i + 1 < prof.length; i++) segs.push({ a: prof[i], b: prof[i + 1], layer: L.outline });
+      // the fascia, and the ribs of the front slope up to the outline
+      const yAt = (u) => {
+        for (let i = 0; i + 1 < prof.length; i++) {
+          const [a, b] = [prof[i], prof[i + 1]];
+          if (u >= a[0] && u <= b[0]) return a[1] + ((b[1] - a[1]) * (u - a[0])) / Math.max(1e-9, b[0] - a[0]);
+        }
+        return eaveY;
+      };
       const dx = tan > 1e-6 ? tv / tan : 0;
       segs.push({ a: [u0 - ov + dx, eaveY + tv], b: [u1 + ov - dx, eaveY + tv], layer: L.line });
       for (let u = u0 - ov + 300; u < u1 + ov - 150; u += 300) if (yAt(u) > eaveY + tv + 1) segs.push({ a: [u, eaveY + tv], b: [u, yAt(u)], layer: L.line });
@@ -694,8 +741,9 @@ export function buildElevation(spec, opts = {}) {
     style: dimStyleName(scale), layer: L.dims, total: uniq.length > 2,
   });
   const marks = gridMarks(M0, V, X, Y(H.ground) - 10 * scale, scale, ents);
-  const label = marks.length >= 2 ? ` TRỤC ${marks[0].label}-${marks[marks.length - 1].label}` : '';
-  titleBlock(opts.title ?? `MẶT ĐỨNG${label}`, (X(uLo) + X(uHi)) / 2, Y(H.ground) - 10 * scale - 9 * 4.5 * scale - 8 * scale, scale, ents);
+  const en = (opts.language ?? getDrawingLanguage()) === 'en';
+  const label = marks.length >= 2 ? `${en ? '' : ' TRỤC'} ${marks[0].label}-${marks[marks.length - 1].label}` : '';
+  titleBlock(opts.title ?? `${en ? 'ELEVATION' : 'MẶT ĐỨNG'}${label}`, (X(uLo) + X(uHi)) / 2, Y(H.ground) - 10 * scale - 9 * 4.5 * scale - 8 * scale, scale, ents);
   return { entities: ents, extent: { min: [X(uLo) - 12 * scale - 10 * scale, Y(H.ground) - 90 * scale], max: [xr + 20 * scale, Y(ridge) + 5 * scale] }, levels: uniq, assumed: buildingAssumed(spec, B) };
 }
 
@@ -817,6 +865,40 @@ function cutThrough(region, V, wc, cu0, cu1) {
  * U stair in a section parallel to its flights: the flight the plane passes through is cut (steps, waist slab,
  * hatched), the half landing is cut, the flight beyond is drawn in outline, the one in front of the plane is left out.
  */
+/**
+ * A flight (or the quarter landing) of a straight or L stair in a section that runs along it: cut when the plane passes
+ * through it (steps, waist, hatched), in outline when it lies beyond; false when the plane crosses it.
+ */
+function flightSection(fl, z, V, wc, d, cutEls, fills, scale) {
+  if (Math.abs(dot(fl.u, d)) < 0.99) return false;
+  const ws = [fl.at(0, 0), fl.at(0, fl.w)].map(V.w), w0 = Math.min(...ws), w1 = Math.max(...ws);
+  // the waist of the stair (stairs[].waist, else 120)
+  const U = (x) => V.u(fl.at(x, fl.w / 2)), t = fl.waist ?? 120, z0 = z + fl.z;
+  let poly;
+  if (fl.landing) {
+    poly = rectPoly(Math.min(U(0), U(fl.run)), z0 - t, Math.max(U(0), U(fl.run)), z0);
+  } else {
+    const tan = fl.riser / fl.going, tv = t * Math.sqrt(1 + tan * tan), n = fl.risers;
+    const pts = [[U(0), z0]];
+    for (let k = 0; k < n; k++) {
+      pts.push([U(k * fl.going), z0 + (k + 1) * fl.riser]);
+      if (k < n - 1) pts.push([U((k + 1) * fl.going), z0 + (k + 1) * fl.riser]);
+    }
+    // the soffit: parallel to the line of the inner corners of the steps, the waist (measured square to the slope)
+    // under it, from the last riser down to where it meets the floor
+    pts.push([U((n - 1) * fl.going), z0 + (n - 1) * fl.riser - tv]);
+    pts.push([U(tv / tan), z0]);
+    poly = ccw(pts);
+  }
+  if (wc >= w0 - 1 && wc <= w1 + 1) {
+    cutEls.push({ depth: wc, segs: segsOfPoly(poly, L.cut) });
+    fills.push({ type: 'hatch', boundary: poly, pattern: 'AR-CONC', scale: 0.05 * scale, layer: L.cutHatch });
+  } else if (w0 > wc) {
+    cutEls.push({ depth: w0, segs: segsOfPoly(poly, L.line) });
+  }
+  return true;
+}
+
 function stairSection(g, z, V, wc, d, cutEls, fills, scale) {
   if (Math.abs(dot(g.u, d)) < 0.99) return false;
   // b of the cut plane (constant along it, the flights being parallel to the cut)
@@ -838,10 +920,9 @@ function stairSection(g, z, V, wc, d, cutEls, fills, scale) {
       if (k < nRisers - 1) pts.push([U(a + dirA * g.going), zStart + (k + 1) * g.riser]);
     }
     const aEnd = aStart + dirA * (nRisers - 1) * g.going;
-    // the waist: parallel to the nosing line, tv below it, down to the floor
-    pts.push([U(aEnd), zStart + nRisers * g.riser - tv]);
-    if (g.riser >= tv) pts.push([U(aStart), zStart + g.riser - tv]);
-    else pts.push([U(aStart + (dirA * (tv - g.riser)) / tan), zStart]);
+    // the waist: parallel to the line of the inner corners of the steps, tv under it, down to the floor
+    pts.push([U(aEnd), zStart + (nRisers - 1) * g.riser - tv]);
+    pts.push([U(aStart + (dirA * tv) / tan), zStart]);
     return pts;
   };
   const wBand = (band) => {
@@ -1001,6 +1082,11 @@ export function buildSection(spec, opts = {}) {
       const r = cutThrough([pt(st.region[0], 'stair'), pt(st.region[1], 'stair')], V, wc, -Infinity, Infinity);
       if (r) holes.push(r);
     }
+    // the wells of the straight, L and spiral stairs below
+    for (const b of f.spec.wells_below || []) {
+      const r = cutThrough([[b[0], b[1]], [b[2], b[3]]], V, wc, -Infinity, Infinity);
+      if (r) holes.push(r);
+    }
     for (const [u0, u1] of uncovered(lo, hi, holes)) {
       const slab = rectPoly(u0, f.level - f.slab, u1, f.level);
       cutEls.push({ depth: wc, sil: slab, segs: segsOfPoly(slab, L.cut) });
@@ -1018,6 +1104,11 @@ export function buildSection(spec, opts = {}) {
       const g = uStairGeom(st, f.height, `floors[${f.index}].stairs[${i}]`);
       if (!stairSection(g, f.level, V, wc, d, cutEls, fills, scale)) notes.push(`the cut crosses the stair of ${f.name ?? 'the floor'} across its flights: drawn as the open stairwell only`);
     });
+    // straight and L stairs: the flights and landings the plane runs along
+    for (const fl of straightFlights(f.spec.stairs, f.height)) {
+      if (!cutThrough([[fl.box[0], fl.box[1]], [fl.box[2], fl.box[3]]], V, wc, -Infinity, Infinity)) continue;
+      if (!flightSection(fl, f.level, V, wc, d, cutEls, fills, scale)) notes.push(`the cut crosses a flight of ${f.name ?? 'the floor'} across it: drawn as the open stairwell only`);
+    }
   }
 
   // Roofs cut by the plane (parapets on the outer cut walls of their own floor).
@@ -1044,8 +1135,20 @@ export function buildSection(spec, opts = {}) {
       // to the nearer of the two other eaves), flat between: the profile of the slopes the plane crosses.
       const U0 = rf.u0 + R.overhang, U1 = rf.u1 - R.overhang;
       const cap = Math.max(0, Math.min(wc - rf.w0, rf.w1 - wc, (U1 - U0) / 2));
-      const eaveY = R.base - R.overhang * tan, hy = R.base + cap * tan;
-      const prof = [[rf.u0, eaveY], [U0 + cap, hy], ...(U1 - cap > U0 + cap + 1 ? [[U1 - cap, hy]] : []), [rf.u1, eaveY]];
+      const eaveY = R.base - R.overhang * tan;
+      let hy = R.base + cap * tan;
+      let prof = [[rf.u0, eaveY], [U0 + cap, hy], ...(U1 - cap > U0 + cap + 1 ? [[U1 - cap, hy]] : []), [rf.u1, eaveY]];
+      if (R.pitch_end !== undefined) {
+        // two pitches: the top along the cut from the planes, its corners kept
+        const at = (u) => [u * V.r[0] + wc * V.v[0], u * V.r[1] + wc * V.v[1]];
+        const N = 400, pts = [];
+        for (let i = 0; i <= N; i++) {
+          const u = rf.u0 + ((rf.u1 - rf.u0) * i) / N, z = roofTopAt(R, at(u));
+          if (z !== null) pts.push([u, z]);
+        }
+        prof = pts.filter((q, i) => i === 0 || i === pts.length - 1 || Math.abs((pts[i + 1][1] - q[1]) / (pts[i + 1][0] - q[0]) - (q[1] - pts[i - 1][1]) / (q[0] - pts[i - 1][0])) > 1e-6);
+        hy = Math.max(...prof.map((q) => q[1]));
+      }
       for (let i = 0; i + 1 < prof.length; i++) {
         const pa = prof[i], pb = prof[i + 1];
         const quad = ccw([pa, pb, [pb[0], pb[1] - tv], [pa[0], pa[1] - tv]]);
@@ -1242,7 +1345,7 @@ export function buildSection(spec, opts = {}) {
   const yGrid = Y(-F.depth - F.lean) - 8 * scale;
   gridMarks(M0, V, X, yGrid, scale, ents, (u) => u >= edges.lo - 1 && u <= edges.hi + 1);
   const label = opts.label ?? 'A';
-  titleBlock(opts.title ?? `MẶT CẮT ${label}-${label}`, (X(uLo) + X(uHi)) / 2, yGrid - 9 * 4.5 * scale - 8 * scale, scale, ents);
+  titleBlock(opts.title ?? `${(opts.language ?? getDrawingLanguage()) === 'en' ? 'SECTION' : 'MẶT CẮT'} ${label}-${label}`, (X(uLo) + X(uHi)) / 2, yGrid - 9 * 4.5 * scale - 8 * scale, scale, ents);
   return {
     entities: ents, rooms: roomsOut, levels: uniq, cut_walls: perFloor.reduce((s2, p) => s2 + p.cutWalls.length, 0),
     assumed: [

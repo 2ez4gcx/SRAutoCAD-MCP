@@ -3,16 +3,16 @@
   "name": "io.github.2ez4gcx/srautocad-mcp",
   "title": "SRAutoCAD MCP",
   "description": "AI drafting for construction in AutoCAD: KT/KC/NT, MEP, TCVN calc, quantities, sheets, PDF.",
-  "version": "1.0.0",
+  "version": "1.10.0",
   "websiteUrl": "https://github.com/2ez4gcx/srautocad-mcp",
   "repository": {
     "url": "https://github.com/2ez4gcx/srautocad-mcp",
     "source": "github",
-    "id": "1443812223"
+    "id": "1498584783"
   },
   "icons": [
     {
-      "src": "https://raw.githubusercontent.com/2ez4gcx/srautocad-mcp/v1.0.0/mcpb/icon.png",
+      "src": "https://raw.githubusercontent.com/2ez4gcx/srautocad-mcp/v1.10.0/mcpb/icon.png",
       "mimeType": "image/png",
       "sizes": [
         "512x512"
@@ -22,9 +22,9 @@
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/2ez4gcx/srautocad-mcp/releases/download/v1.0.0/srautocad-mcp-1.0.0.mcpb",
-      "version": "1.0.0",
-      "fileSha256": "f7c557ed7769c52d9becef8ec727378813aa49e21c56d53cc3c44133329e5d92",
+      "identifier": "https://github.com/2ez4gcx/srautocad-mcp/releases/download/v1.10.0/srautocad-mcp-1.10.0.mcpb",
+      "version": "1.10.0",
+      "fileSha256": "1f0d2d3ff2ac65446545a2531879a421054a46dc53ea3b7427a8fc95c486c1d3",
       "transport": {
         "type": "stdio"
       },

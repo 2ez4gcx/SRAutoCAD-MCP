@@ -3,9 +3,9 @@
 // section mark; the section along the flights (the cut flight with its waist slab and landing, the flight seen beyond,
 // the floor slabs and walls cut, the handrails, riser and going dimensions, levels); the build-up notes; and a tread and
 // handrail detail at a larger scale. Pure geometry: draw_entities specs in drawing coordinates.
-import { buildBuilding, fmtLevel } from './elevation.mjs';
+import { buildBuilding, buildSection, fmtLevel } from './elevation.mjs';
 import { notesBlock } from './interior.mjs';
-import { gridList, segRect, uStairGeom, uStairPlan } from './plan.mjs';
+import { gridList, segRect, straightFlights, uStairGeom, uStairPlan } from './plan.mjs';
 import { dimStyleName, ROLE, TEXT_STYLE, viewTitle } from './standards.mjs';
 import { sym } from './symbols.mjs';
 
@@ -530,6 +530,113 @@ export function stairDetail({ spec, stair = 0, scale = 50, detailScale = 20, wai
 }
 
 /**
+ * Stair detail of a straight or L stair (the k-th of them where stairs start): its plan (flights and quarter landing,
+ * treads numbered, the walking line with its arrow, n x going and width dimensions, the floor and landing levels, the
+ * section mark 1-1 along the first flight), section 1-1 along the first flight (the cut stair of draw_section, cropped
+ * to the stair), the build-up notes with 2h + b, and the tread detail at detailScale. null when the plan has none.
+ */
+export function flightStairDetail({ spec, stair = 0, scale = 50, detailScale = 20, waist = 120, rail = 900, finish = 20, lang = 'vi' }) {
+  const sc = scale, en = lang === 'en', t = T[lang] ?? T.vi, B0 = BUILDUP[lang] ?? BUILDUP.vi;
+  const Bd = buildBuilding(spec);
+  let found = null;
+  for (const f of Bd) {
+    const groups = new Map();
+    for (const fl of straightFlights(f.spec.stairs, f.height)) groups.set(fl.of, [...(groups.get(fl.of) ?? []), fl]);
+    const list = [...groups.values()];
+    if (list.length > stair) {
+      found = { f, parts: list[stair] };
+      break;
+    }
+  }
+  if (!found) return null;
+  const { f, parts } = found;
+  // the waist the plan gives the stair (stairs[].waist), else the one asked for here
+  waist = Number((f.spec.stairs || [])[parts[0].of]?.waist ?? waist);
+  const flights = parts.filter((x) => !x.landing), land = parts.find((x) => x.landing);
+  const g0 = flights[0];
+  const out = [];
+  const DS = dimStyleName(sc);
+  // aligned with the flight: a flight at any angle is dimensioned along and across itself
+  const dim = (pa, pb, atp, direction, text) => out.push({ type: 'dimension', kind: 'aligned', from: P(pa), to: P(pb), at: P(atp), ...(text ? { text } : {}), style: DS, layer: ROLE.dims });
+  const dirOf = (fl) => (Math.abs(fl.u[0]) > 0.5 ? 'horizontal' : 'vertical');
+  let num = 0;
+  for (const fl of parts) {
+    out.push({ type: 'polyline', points: fl.poly.map(P), closed: true, layer: ROLE.stair ?? ROLE.detail });
+    if (fl.landing) {
+      out.push({ type: 'text', text: t.landing, at: P(fl.at(fl.run / 2, fl.w / 2)), height: r2(Math.min(2 * sc, fl.w / 7)), align: 'middle_center', layer: ROLE.text, style: TEXT_STYLE });
+      continue;
+    }
+    for (let j = 1; j < fl.k; j++) out.push({ type: 'line', from: P(fl.at(j * fl.going, 0)), to: P(fl.at(j * fl.going, fl.w)), layer: ROLE.stair ?? ROLE.detail });
+    for (let j = 0; j < fl.k; j++) out.push({ type: 'text', text: String(++num), at: P(fl.at((j + 0.5) * fl.going, fl.w * 0.2)), height: r2(1.8 * sc), align: 'middle_center', layer: ROLE.text, style: TEXT_STYLE });
+    // the walking line up the flight, an arrow at its head
+    const a = fl.at(0.3 * fl.going, fl.w / 2), b = fl.at(fl.run - 0.2 * fl.going, fl.w / 2);
+    out.push({ type: 'line', from: P(a), to: P(b), layer: ROLE.stair ?? ROLE.detail });
+    const back = fl.at(fl.run - 0.2 * fl.going - 2.5 * sc, fl.w / 2);
+    const side = [fl.n[0] * 1.2 * sc, fl.n[1] * 1.2 * sc];
+    out.push({ type: 'polyline', points: [P([back[0] + side[0], back[1] + side[1]]), P(b), P([back[0] - side[0], back[1] - side[1]])], layer: ROLE.stair ?? ROLE.detail });
+    // n x going along the flight, the width across, outside the flight
+    const off = 8 * sc;
+    dim(fl.at(0, -off / 4), fl.at(fl.run, -off / 4), fl.at(fl.run / 2, -off), dirOf(fl), `${fl.k}x${fmt(fl.going, lang)}=<>`);
+    dim(fl.at(0, 0), fl.at(0, fl.w), fl.at(-off, fl.w / 2), dirOf(fl) === 'horizontal' ? 'vertical' : 'horizontal');
+  }
+  const level = f.level, top = f.level + f.height;
+  // the levels outside the stair, clear of its dimensions: the floor at the foot (on the side away from the n x going
+  // chain), the landing beyond its outer edge
+  out.push(sym('MCP_COTE', P(g0.at(-0.4 * g0.going, g0.w + 6 * sc)), { scale: sc, attrs: { COTE: fmtLevel(level) }, layer: ROLE.symbol }));
+  if (land) out.push(sym('MCP_COTE', P(land.at(land.run / 2, -14 * sc)), { scale: sc, attrs: { COTE: fmtLevel(level + land.z) }, layer: ROLE.symbol }));
+  // section mark 1-1 along the first flight
+  // the cut line runs through the first flight and on past the landing (its marks clear of the stair)
+  const off2 = 18 * sc, reach = g0.run + (land ? land.run : 0);
+  const pa = g0.at(-off2, g0.w / 2), pb = g0.at(reach + off2, g0.w / 2);
+  const nn = g0.n, ang = (Math.atan2(nn[1], nn[0]) * 180) / Math.PI;
+  for (const [p, q] of [[pa, g0.at(-off2 / 2, g0.w / 2)], [g0.at(reach + off2 / 2, g0.w / 2), pb]]) out.push({ type: 'polyline', points: [P(p), P(q)], width: r2(0.7 * sc), layer: ROLE.symbol });
+  for (const p of [pa, pb]) {
+    out.push(sym('MCP_MUI_TEN', P([p[0] + nn[0] * 0.6 * sc, p[1] + nn[1] * 0.6 * sc]), { scale: sc, rotation: r2(ang), layer: ROLE.symbol }));
+    out.push(sym('MCP_MAT_CAT', P([p[0] + nn[0] * 8.1 * sc, p[1] + nn[1] * 8.1 * sc]), { scale: sc, attrs: { TEN: '1' }, layer: ROLE.symbol, half: [4, 4] }));
+  }
+  const xs = parts.flatMap((x) => x.poly.map((q) => q[0])), ys = parts.flatMap((x) => x.poly.map((q) => q[1]));
+  const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  out.push(...viewTitle(`${t.plan} ${f.name ?? ''}`.trim(), (box[0] + box[2]) / 2, box[1] - 30 * sc, sc, ROLE.text, lang));
+  // section 1-1: the cut of draw_section along the first flight, cropped to the stair (a little beyond it)
+  // along the first flight's axis, from wall to wall of the floor (a section must cut the walls)
+  const wallPts = (f.spec.walls || []).flatMap((w) => w.points || []);
+  const o = g0.at(0, g0.w / 2), us = wallPts.map((q) => (q[0] - o[0]) * g0.u[0] + (q[1] - o[1]) * g0.u[1]);
+  const uLo = Math.min(-600, ...us) - 600, uHi = Math.max(g0.run + 600, ...us) + 600;
+  const sec = buildSection(spec, { from: g0.at(uLo, g0.w / 2), to: g0.at(uHi, g0.w / 2), look: 'left', label: '1', at: [0, 0], scale: sc, title: `${t.section} 1-1` });
+  // the section right of the plan, its levels and dimensions clear of it
+  const pb0 = boundsOfEnts(out), sb0 = boundsOfEnts(sec.entities);
+  const dx = pb0[2] + 45 * sc - sb0[0], dy = pb0[1] - sb0[1];
+  out.push(...sec.entities.map((e) => shiftEnt(e, dx, dy)));
+  // notes: build-up and the proportions of the steps
+  const hb = `h = ${fmt(g0.riser, lang)}, b = ${fmt(g0.going, lang)}, 2h + b = ${Math.round(2 * g0.riser + g0.going)}`;
+  const lines = [
+    `${t.tread} ${B0.tread.map((l) => l.replace('{w}', waist)).join('; ')}.`,
+    ...(land ? [`${t.land} ${B0.land.map((l) => l.replace('{w}', waist)).join('; ')}.`] : []),
+    `${B0.rail.replace('{p}', Math.round(g0.going / 2)).replace('{h}', rail)}.`,
+    en ? `${flights.reduce((s, x) => s + x.risers, 0)} risers: ${hb} (600 to 650 recommended); flights ${Math.round(g0.w)} wide.`
+      : `${flights.reduce((s, x) => s + x.risers, 0)} bậc: ${hb} (nên 600 ÷ 650); vế thang rộng ${Math.round(g0.w)}.`,
+  ];
+  const sb = boundsOfEnts(out);
+  out.push(...notesBlock(lines, [box[0], sb[1] - 15 * sc], sc, lang, 180));
+  const detail = treadDetail({ g: { riser: g0.riser, going: g0.going }, sc: detailScale, lang, waist, rail, finish });
+  return {
+    main: out, detail: detail.entities,
+    assumed: [
+      { item: 'waist', value: `${waist} mm`, note: 'RC waist and landing slabs (structure to confirm)' },
+      { item: 'rail', value: `${rail} mm`, note: 'handrail height above the nosings' },
+      { item: 'finish', value: `granite ${finish} + mortar ${finish}`, note: 'treads, risers and landing' },
+    ],
+    stair: { type: land ? 'l' : 'straight', floor: f.name, risers: flights.reduce((s, x) => s + x.risers, 0), riser: r2(g0.riser), going: r2(g0.going), width: Math.round(g0.w), top: r2(top) },
+  };
+}
+
+/** Bounds [x0, y0, x1, y1] of the points of draw_entities specs (lines, polylines, texts at their insertion). */
+function boundsOfEnts(ents) {
+  const pts = ents.flatMap((e) => [e.from, e.to, e.at, e.center, ...(e.points || [])].filter((p) => Array.isArray(p)));
+  return pts.length ? [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))] : [0, 0, 0, 0];
+}
+
+/**
  * Bounds [x0, y0, x1, y1] of draw_entities specs with what their annotations take at the plot scale sc: texts by
  * their length, dimension lines with their text beside them, symbols by their box (level marks by their value).
  */
@@ -572,3 +679,4 @@ function shiftEnt(e, dx, dy) {
   if (Array.isArray(o.box)) o.box = [o.box[0] + dx, o.box[1] + dy, o.box[2] + dx, o.box[3] + dy];
   return o;
 }
+

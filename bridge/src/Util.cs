@@ -460,6 +460,9 @@ namespace AcadMcp
                     break;
             }
             if (detail || e is BlockReference || e is Hatch || e is RasterImage) d["bounds"] = BoundsOut(Ext(e));
+            // the view of these tools it belongs to (list_views)
+            string view = Views.TagOf(e);
+            if (view != null) d["view"] = view;
             return d;
         }
     }

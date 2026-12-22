@@ -3,7 +3,7 @@
 // draw_entities specs. Sizes and reinforcement come from the user / the structural engineer: nothing is calculated
 // here except lengths, counts and weights.
 import { buildWalls, gridList, num, PlanError, pt } from './plan.mjs';
-import { dimStyleName, FIELD, TEXT_STYLE, viewTitle, ROOM } from './standards.mjs';
+import { dimStyleName, FIELD, getDrawingLanguage, TEXT_STYLE, viewTitle, ROOM } from './standards.mjs';
 import { sym } from './symbols.mjs';
 import { freePoint, inside } from './interior.mjs';
 import { lintelRows } from './solids.mjs';
@@ -60,8 +60,18 @@ function callout(out, from, elbow, text, mark, sc, dir = 1) {
   out.push({ type: 'circle', center: P(...from), radius: 0.5 * sc, layer: SL.text });
   out.push({ type: 'text', text, at: P(elbow[0] + dir * sc, elbow[1] + 0.8 * sc), height: h, align: dir > 0 ? 'left' : 'right', layer: SL.text, style: TEXT_STYLE });
   // One circle per mark: '2+3' (bars of two marks in one layer) becomes two circles side by side.
-  for (const [i, m] of String(mark || '').split('+').filter(Boolean).entries()) {
-    const c = [end[0] + dir * (2.5 + 5 * i) * sc, end[1]];
+  let along = 0;
+  for (const m of String(mark || '').split('+').filter(Boolean)) {
+    // a long mark (S2-1, MB1-3) in a rounded box as wide as its text
+    const half = m.length <= 3 ? 2.5 : [...m].length * 0.72 + 1.2;
+    const c = [end[0] + dir * (along + half) * sc, end[1]];
+    along += 2 * half;
+    if (m.length > 3) {
+      const [x0, x1, y0, y1] = [c[0] - (half - 1) * sc, c[0] + (half - 1) * sc, c[1] - 1.8 * sc, c[1] + 1.8 * sc], k = 1.8; // the ends: arcs 1 mm deep
+      out.push({ type: 'polyline', points: [P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1)], bulges: [0, 1 / k, 0, 1 / k], closed: true, layer: SL.text });
+      out.push({ type: 'text', text: m, at: P(...c), height: 1.8 * sc, align: 'middle_center', layer: SL.text, style: TEXT_STYLE });
+      continue;
+    }
     if (m.length <= 2) {
       // the bar mark block (its number an attribute)
       out.push(sym('MCP_SO_HIEU', c, { scale: sc, attrs: { SH: m }, layer: SL.text, half: [2.5, 2.5] }));
@@ -75,6 +85,8 @@ function callout(out, from, elbow, text, mark, sc, dir = 1) {
 function title(out, text, x, y, sc) {
   out.push(...viewTitle(text, x, y, sc, SL.text, undefined, 4));
 }
+
+export { callout as rcCallout, dim as rcDim, title as rcTitle };
 
 function dim(out, from, to, offset, sc, direction) {
   out.push({ type: 'dimension', kind: 'linear', from: P(...from), to: P(...to), offset, direction, style: dimStyleName(sc), layer: SL.dims });
@@ -147,7 +159,11 @@ export function rcSection(p) {
   // Callouts on the right, from the top down.
   const labels = [...placed].sort((p1, p2) => Math.max(...p2.pts.map((q) => q[1])) - Math.max(...p1.pts.map((q) => q[1])));
   let ty = y0 + h + 4 * sc;
-  for (const g of labels) {
+  // total: one leader for all the bars (a column), else one per group
+  if (p.total) {
+    callout(out, placed.flatMap((g) => g.pts).reduce((m, q) => (q[0] + q[1] > m[0] + m[1] ? q : m)), [x0 + b + 8 * sc, ty], p.total.text, p.total.mark, sc);
+    ty -= 7 * sc;
+  } else for (const g of labels) {
     const q = g.pts.reduce((best, s) => (s[0] > best[0] ? s : best), g.pts[0]);
     const n = g.pts.length;
     callout(out, q, [x0 + b + 8 * sc, ty], label(n, g.g.d), g.g.mark, sc);
@@ -158,7 +174,7 @@ export function rcSection(p) {
   }
   dim(out, [x0, y0], [x0 + b, y0], -7 * sc, sc, 'horizontal');
   dim(out, [x0, y0], [x0, y0 + h], 7 * sc, sc, 'vertical');
-  if (p.title !== false) title(out, p.title ?? `MẶT CẮT ${p.label ?? '1-1'}`, x0 + b / 2, y0 - 18 * sc, sc);
+  if (p.title !== false) title(out, p.title ?? `${(p.language ?? getDrawingLanguage()) === 'en' ? 'SECTION' : 'MẶT CẮT'} ${p.label ?? '1-1'}`, x0 + b / 2, y0 - 18 * sc, sc);
   const assumed = assumedOf(p, [['cover', 25], ...(p.stirrup === null ? [] : [['stirrup.d', 6], ['stirrup.spacing', 150]])]);
   if (!(p.groups || []).length) warnings.push('no bars: give groups [{face, d, n}]');
   return { entities: out, warnings, assumed, bars: placed.map((g) => ({ face: g.face, n: g.pts.length, d: g.g.d, mark: g.g.mark })) };
@@ -290,7 +306,7 @@ export function beamDetail(p) {
   const sec1 = rcSection({ at: [axes[0], ySec], b, h, cover: c, stirrup: { ...st, spacing: stEnd }, scale: sc, label: '1-1', groups: [...top1, { face: 'bottom', ...bot }] });
   const sec2 = rcSection({ at: [axes[0] + b + 45 * sc, ySec], b, h, cover: c, stirrup: { ...st, spacing: stMid }, scale: sc, label: '2-2', groups: [{ face: 'top', ...top }, { face: 'bottom', ...bot }] });
   out.push(...sec1.entities, ...sec2.entities);
-  title(out, `${p.name ?? 'DẦM'} (${b}x${h})`, (xs + xe) / 2, ySec - 30 * sc, sc);
+  title(out, `${p.name ?? ((p.language ?? getDrawingLanguage()) === 'en' ? 'BEAM' : 'DẦM')} (${b}x${h})`, (xs + xe) / 2, ySec - 30 * sc, sc);
   const assumed = assumedOf(p, [
     ['b', 220], ['h', 400], ['support', 220], ['cover', 25],
     ...barDefaults(p, 'bottom', '2Ø16'), ...barDefaults(p, 'top', '2Ø14'), ...barDefaults(p, 'extra_top', '1Ø14'),
@@ -402,7 +418,7 @@ export function footingDetail(p) {
 
 const HEAD = {
   vi: ['SỐ HIỆU', 'HÌNH DẠNG', 'Ø (mm)', 'DÀI 1 THANH (mm)', 'SỐ THANH/CK', 'SỐ CK', 'TỔNG SỐ THANH', 'TỔNG DÀI (m)', 'KHỐI LƯỢNG (kg)'],
-  en: ['MARK', 'SHAPE', 'Ø (mm)', 'BAR LENGTH (mm)', 'BARS/MEMBER', 'MEMBERS', 'TOTAL BARS', 'TOTAL LENGTH (m)', 'WEIGHT (kg)'],
+  en: ['MARK', 'SHAPE', 'Ø (mm)', 'BAR LENGTH (mm)', 'BARS / MEMBER', 'MEMBERS', 'TOTAL BARS', 'TOTAL LENGTH (m)', 'WEIGHT (kg)'],
 };
 
 /** Bar schedule rows with totals: per row, per diameter and overall. */
@@ -453,7 +469,7 @@ const WET_ROOM = ROOM.wet, OUT_ROOM = ROOM.outdoor, STAIR_ROOM = ROOM.stairs;
 const readable = (d) => {
   let a = (Math.atan2(d[1], d[0]) * 180) / Math.PI;
   if (a > 90.01) a -= 180;
-  if (a <= -90.01) a += 180;
+  if (a <= -89.99) a += 180;
   return r2(a);
 };
 
@@ -463,12 +479,91 @@ const readable = (d) => {
  * stair openings, grids with their dimensions and the title. Sizes are preliminary (h = span / 12, rounded up to 50,
  * 300 to 700; b = wall thickness) unless given: column.sizes [{at, size, mark}] and foundation.sizes [{at, B, L, mark}]
  * take the sizes the calculation designed. A beam that ends on another beam with no column there rests on it (rests).
+ * bare: the outlines, grids and title only (the plan another drawing is laid over), with title in place of its own; the
+ * result then has taken (boxes a label keeps off), wells (stair openings) and extent (of the plan).
  * Returns {entities, beams, columns, footings, members, columnPoints, assumed}.
  */
-export function framingPlan({ spec, level = 0, slab = 120, name = '', prefix = 'D', scale = 100, beam = {}, column = {}, rooms = {}, lang = 'vi', foundation = null, balconies = [], planted = [] }) {
+/**
+ * The columns the plan gives (columns, grid_columns) as columns of the frame: one at a wall end or a corner stands on
+ * that node, one beside a wall on the axis of the wall, the others stand free. Under 150 mm a column is decoration.
+ */
+function givenColumns(spec, segs, gx, gy) {
+  const list = [...(Array.isArray(spec.columns) ? spec.columns : []), ...(spec.grid_columns ? gx.flatMap((x) => gy.map((y) => ({ at: [x.at, y.at], ...spec.grid_columns }))) : [])];
+  const out = [];
+  for (const [i, c] of list.entries()) {
+    const at = pt(c?.at, `columns[${i}].at`);
+    const s = c.diameter ? [c.diameter, c.diameter] : c.size == null ? null : Array.isArray(c.size) ? c.size : [c.size, c.size];
+    if (s && Math.min(...s) < 150) continue;
+    const half = (s ? Math.max(...s) : 220) / 2;
+    const turned = s && Math.abs(Math.round((c.rotation ?? 0) / 90)) % 2 === 1;
+    const size = s ? (turned ? [s[1], s[0]] : [s[0], s[1]]) : null;
+    const node = segs.flatMap((g) => [g.A, g.B]).map((p) => ({ p, d: Math.hypot(p[0] - at[0], p[1] - at[1]) })).sort((a, b) => a.d - b.d)[0];
+    const near = segs.map((g) => {
+      const v = sub2(at, g.A), u = dot2(v, g.d);
+      return { g, u, off: Math.abs(cross2(g.d, v)) };
+    }).filter((x) => x.u > 0 && x.u < x.g.L && x.off < x.g.t / 2 + half).sort((a, b) => a.off - b.off)[0];
+    const p = node && node.d < half + 150 ? node.p : near ? add2(near.g.A, mul2(near.g.d, near.u)) : at;
+    if (!out.some((q) => Math.hypot(q.p[0] - p[0], q.p[1] - p[1]) < 150)) out.push({ p, size, free: p === at });
+  }
+  return out;
+}
+/**
+ * The beams that tie the given columns in: from each along x and y to the next column in line, a free one also to the
+ * wall it meets first; none where a wall or a beam runs already. Pieces that meet over a free column are one beam.
+ */
+function columnBeams(cols, others, segs, reach = 15000) {
+  const pieces = [], all = [...cols.map((c) => c.p), ...others.filter((p) => !cols.some((c) => Math.hypot(c.p[0] - p[0], c.p[1] - p[1]) < 90))];
+  const covered = (a, b, list) => list.some((g) => {
+    const m = mul2(add2(a, b), 0.5), v = sub2(m, g.A), u = dot2(v, g.d);
+    return Math.abs(cross2(g.d, sub2(b, a))) < 1e-6 * (1 + Math.hypot(...sub2(b, a))) && u > 0 && u < g.L && Math.abs(cross2(g.d, v)) < (g.t ?? 200) / 2 + 30;
+  });
+  for (const c of cols) {
+    for (const d of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      let best = null;
+      for (const q of all) {
+        const v = sub2(q, c.p), u = dot2(v, d);
+        if (q !== c.p && u > 100 && Math.abs(cross2(d, v)) < 60 && (!best || u < best.u)) best = { u, column: true };
+      }
+      for (const g of segs) {
+        const den = cross2(d, g.d);
+        if (Math.abs(den) < 0.1) continue;
+        const v = sub2(g.A, c.p), u = cross2(v, g.d) / den, w = cross2(v, d) / den;
+        // a column within the wall is found just before or behind its axis: it goes first
+        if (u > 100 && w > -30 && w < g.L + 30 && (!best || u < best.u - 90)) best = { u, column: false };
+      }
+      if (!best || best.u < 600 || best.u > reach || !(best.column || c.free)) continue;
+      const e = add2(c.p, mul2(d, best.u));
+      if (!covered(c.p, e, segs) && !covered(c.p, e, pieces)) pieces.push({ A: c.p, B: e, d, L: best.u });
+    }
+  }
+  // one beam over the free columns in a row
+  for (const c of cols.filter((x) => x.free)) {
+    for (const axis of [0, 1]) {
+      const at = (p) => Math.hypot(p[0] - c.p[0], p[1] - c.p[1]) < 60;
+      const [a, b] = pieces.filter((g) => Math.abs(g.d[axis]) > 0.5 && (at(g.A) || at(g.B)));
+      if (!a || !b) continue;
+      const far = (g) => (at(g.A) ? g.B : g.A), A = far(a), B = [...far(b)];
+      B[1 - axis] = A[1 - axis];
+      const L = Math.abs(B[axis] - A[axis]), d = [0, 0];
+      d[axis] = Math.sign(B[axis] - A[axis]);
+      pieces.splice(pieces.indexOf(a), 1);
+      pieces.splice(pieces.indexOf(b), 1);
+      pieces.push({ A, B, d, L });
+    }
+  }
+  return pieces.map((g) => ({ ...g, t: 200, n: leftOf(g.d), frame: true }));
+}
+export function framingPlan({ spec, level = 0, slab = 120, name = '', prefix = 'D', scale = 100, beam = {}, column = {}, rooms = {}, lang = 'vi', foundation = null, balconies = [], planted = [], bare = false, title: named = null }) {
   const sc = scale;
   const out = [], assumed = [];
-  const walls = buildWalls(spec).filter((w) => w.t >= num(beam.min_wall ?? 150, 'beam.min_wall', { min: 0 }) && (spec.walls[w.index].height === undefined));
+  const minWall = num(beam.min_wall ?? 150, 'beam.min_wall', { min: 0 });
+  const built = buildWalls(spec);
+  const walls = built.filter((w) => w.t >= minWall && (spec.walls[w.index].height === undefined));
+  // the thin walls (the 100 partitions) get no beam: they stand on the slab, which carries them as a load
+  const onSlab = built.filter((w) => w.t < minWall && spec.walls[w.index].height === undefined).map((w) => w.id);
+  if (onSlab.length) {
+    assumed.push({ item: 'walls on the slab (no beam)', value: onSlab.join(', '), note: `walls thinner than beam.min_wall ${minWall} stand on the slab; give them their thickness, or a lower beam.min_wall, to put beams under them` });
+  }
   const segs = walls.flatMap((w) => w.segs.map((s) => {
     const n = leftOf(s.d), c = (s.o1 + s.o2) / 2;
     return { s, A: add2(s.a, mul2(n, c)), B: add2(s.b, mul2(n, c)), t: s.t, d: s.d, L: s.L, n };
@@ -500,6 +595,11 @@ export function framingPlan({ spec, level = 0, slab = 120, name = '', prefix = '
       }
     }
   }
+  // the columns of the plan itself, with the beams that tie them in
+  const ownCols = column.given === false ? [] : givenColumns(spec, segs.filter((g) => !g.frame), gx0, gy0);
+  if (beam.frame !== false && ownCols.length) segs.push(...columnBeams(ownCols, gridCols, segs));
+  const reached = (c) => !c.free || segs.some((g) => { const v = sub2(c.p, g.A), u = dot2(v, g.d); return u > -90 && u < g.L + 90 && Math.abs(cross2(g.d, v)) < g.t / 2 + tol; });
+  const loose = ownCols.filter((c) => !reached(c));
   // columns at the wall nodes (ends where two beams meet) and at the grid intersections on the walls
   const nodes = [];
   for (const g of segs) for (const p of [g.A, g.B]) {
@@ -509,6 +609,7 @@ export function framingPlan({ spec, level = 0, slab = 120, name = '', prefix = '
   }
   const cols = nodes.filter((q) => q.n >= 2).map((q) => q.p);
   for (const c of gridCols) if (!cols.some((q) => near3(q, c))) cols.push(c);
+  for (const c of ownCols) if (!loose.includes(c) && !cols.some((q) => near3(q, c.p))) cols.push(c.p);
   // supports along each beam: the columns on it and its two ends. An end with no column under it rests on the beam it
   // meets (beam on beam: that beam carries the reaction as a point load, its own span is not split there); an end
   // on nothing is a free end. Beams that only cross each other away from a column do not support each other.
@@ -558,10 +659,11 @@ export function framingPlan({ spec, level = 0, slab = 120, name = '', prefix = '
   // columns: the size given for each (column.sizes, from the calculation), else one preliminary size
   const csize = column.size ?? spec.grid_columns?.size ?? [220, 220];
   if (column.size === undefined && spec.grid_columns?.size === undefined && !column.sizes) assumed.push({ item: 'column.size', value: `${csize[0]}x${csize[1]}`, note: 'columns at the wall nodes' });
+  const drawnSize = (c) => ownCols.find((q) => q.size && near3(q.p, c))?.size;
   const given = (column.sizes || []).map((s, i) => ({ at: pt(s.at, `column.sizes[${i}].at`), size: s.size ?? csize, mark: s.mark }));
   const colInfo = cols.map((c) => {
     const s = given.find((x) => near3(x.at, c));
-    return { p: c, size: s?.size ?? csize, mark: s?.mark ?? null };
+    return { p: c, size: s?.size ?? column.size ?? drawnSize(c) ?? csize, mark: s?.mark ?? null };
   });
   const sizeKeys = [...new Set(colInfo.map((c) => `${c.size[0]}x${c.size[1]}`))].sort((a, b) => {
     const [a0, a1] = a.split('x').map(Number), [b0, b1] = b.split('x').map(Number);
@@ -593,11 +695,13 @@ export function framingPlan({ spec, level = 0, slab = 120, name = '', prefix = '
   // the foundation plan: a pad footing under every column (hidden: below the ground beams), each with its mark
   let footings = [];
   const padBoxes = [], foundationNotes = [];
+  const deep = foundation && (foundation.raft || foundation.strips?.length) ? { strips: foundation.strips ?? [], raft: foundation.raft ?? null } : null;
   if (foundation) {
     const fB = num(foundation.B ?? 1200, 'footing.B', { positive: true }), fL = num(foundation.L ?? foundation.B ?? 1200, 'footing.L', { positive: true });
-    if (foundation.B === undefined && !foundation.sizes) assumed.push({ item: 'footing', value: `${fB}x${fL}`, note: 'pad footings M1 under the columns, bottom at the foundation depth' });
+    if (foundation.B === undefined && !foundation.sizes && !deep) assumed.push({ item: 'footing', value: `${fB}x${fL}`, note: 'pad footings M1 under the columns, bottom at the foundation depth' });
     const fGiven = (foundation.sizes || []).map((s, i) => ({ at: pt(s.at, `footing.sizes[${i}].at`), B: num(s.B, `footing.sizes[${i}].B`, { positive: true }), L: num(s.L ?? s.B, `footing.sizes[${i}].L`, { positive: true }), mark: s.mark }));
-    const pads = cols.map((c) => {
+    // under strips or a raft only the columns that keep a pad of their own have one
+    const pads = cols.filter((c) => !deep || fGiven.some((x) => near3(x.at, c))).map((c) => {
       const s = fGiven.find((x) => near3(x.at, c));
       return { p: c, B: s?.B ?? fB, L: s?.L ?? fL, mark: s?.mark ?? null };
     });
@@ -618,13 +722,34 @@ export function framingPlan({ spec, level = 0, slab = 120, name = '', prefix = '
       const list = pads.filter((q) => q.mark === mk);
       return { name: mk, size: `${list[0].B}x${list[0].L}`, count: list.length, depth: foundation.depth };
     });
+    // the strips by type, the raft and its ribs, for the notes beside the plan and the result
+    const like = (list) => [...new Set(list.map((q) => q.mark))].map((mk) => list.filter((q) => q.mark === mk));
+    for (const l of like(deep?.strips ?? [])) footings.push({ name: l[0].mark, kind: 'strip', size: `B=${l[0].B}, ${l[0].hf}, ${l[0].b}x${l[0].H}`, count: l.length, depth: foundation.depth });
+    if (deep?.raft) {
+      const q = deep.raft;
+      footings.push({ name: q.mark, kind: 'raft', size: `${q.B}x${q.L}x${q.hf}`, count: 1, depth: foundation.depth });
+      for (const l of like(q.ribs)) footings.push({ name: l[0].mark, kind: 'rib', size: `${l[0].b}x${l[0].H}`, count: l.length, depth: foundation.depth });
+    }
+    // the strips or the raft: the edge of the plate and both faces of every rib, as hidden lines
+    const plate = (b) => {
+      out.push({ type: 'polyline', points: [P(b[0], b[1]), P(b[2], b[1]), P(b[2], b[3]), P(b[0], b[3])], closed: true, layer: SL.beam, scale_linetype: true });
+      padBoxes.push(b);
+    };
+    const faces = (q) => {
+      for (const k of [-0.5, 0.5]) {
+        const c = q.c + k * q.b;
+        out.push({ type: 'line', from: q.dir === 'x' ? P(q.u0, c) : P(c, q.u0), to: q.dir === 'x' ? P(q.u1, c) : P(c, q.u1), layer: SL.beam, scale_linetype: true });
+      }
+    };
+    for (const s of deep?.strips ?? []) { plate(s.box); faces(s); }
+    if (deep?.raft) { plate(deep.raft.box); deep.raft.ribs.forEach(faces); }
     // pads that take too much of the plan or run into each other: strip footings or a raft; pads on the outside walls
     const xs0 = cols.map((c) => c[0]), ys0 = cols.map((c) => c[1]);
     const footprint = ((Math.max(...xs0) - Math.min(...xs0) + 200) * (Math.max(...ys0) - Math.min(...ys0) + 200)) / 1e6;
     const total = pads.reduce((s, q) => s + (q.B * q.L) / 1e6, 0);
     const overlap = pads.some((a, i) => pads.some((b, j) => j > i && Math.abs(a.p[0] - b.p[0]) < (a.B + b.B) / 2 - 1 && Math.abs(a.p[1] - b.p[1]) < (a.L + b.L) / 2 - 1));
     const en = lang === 'en';
-    if (overlap || total > 0.5 * footprint) {
+    if (!deep && (overlap || total > 0.5 * footprint)) {
       foundationNotes.push(en
         ? `THE PADS ${overlap ? 'OVERLAP' : ''}${overlap && total > 0.5 * footprint ? ' AND ' : ''}${total > 0.5 * footprint ? `TAKE ${Math.round((total / footprint) * 100)}% OF THE PLAN` : ''}: USE STRIP FOOTINGS OR A RAFT (THE ENGINEER DESIGNS THEM)`
         : `MÓNG ĐƠN ${overlap ? 'CHỒNG LÊN NHAU' : ''}${overlap && total > 0.5 * footprint ? ', ' : ''}${total > 0.5 * footprint ? `CHIẾM ${Math.round((total / footprint) * 100)}% DIỆN TÍCH NHÀ` : ''}: DÙNG MÓNG BĂNG HOẶC MÓNG BÈ (KỸ SƯ KẾT CẤU THIẾT KẾ)`);
@@ -634,6 +759,8 @@ export function framingPlan({ spec, level = 0, slab = 120, name = '', prefix = '
       foundationNotes.push(en ? 'PADS ON THE OUTSIDE WALLS ARE DRAWN CENTRED: ON A BOUNDARY THEY ARE ECCENTRIC OR STRIP FOOTINGS (THE ENGINEER DESIGNS THEM)'
         : 'MÓNG BIÊN VẼ ĐÚNG TÂM CỘT: SÁT RANH ĐẤT PHẢI LÀM MÓNG LỆCH TÂM HOẶC MÓNG BĂNG (KỸ SƯ KẾT CẤU THIẾT KẾ)');
     }
+    if (deep) foundationNotes.push(en ? 'PRELIMINARY SIZES: THE STRUCTURAL ENGINEER DESIGNS THE FOUNDATION WITH THE SITE INVESTIGATION' : 'KÍCH THƯỚC SƠ BỘ: KỸ SƯ KẾT CẤU THIẾT KẾ MÓNG THEO KẾT QUẢ KHẢO SÁT ĐỊA CHẤT');
+    if (deep?.strips.length) foundationNotes.push(en ? 'STRIPS ON THE OUTSIDE WALLS ARE DRAWN CENTRED: ON A BOUNDARY THEY ARE ECCENTRIC' : 'MÓNG BĂNG BIÊN VẼ ĐÚNG TÂM CỘT: SÁT RANH ĐẤT PHẢI LÀM MÓNG LỆCH TÂM');
   }
   if (slab === undefined) assumed.push({ item: 'slab', value: 120 });
   const entries = Object.entries(rooms);
@@ -669,7 +796,7 @@ export function framingPlan({ spec, level = 0, slab = 120, name = '', prefix = '
     const box = [Math.min(p0[0], p1[0]), Math.min(p0[1], p1[1]), Math.max(p0[0], p1[0]), Math.max(p0[1], p1[1])];
     const r = [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]].map((q) => P(...q));
     out.push({ type: 'polyline', points: r, closed: true, layer: SL.conc });
-    out.push({ type: 'hatch', boundary: r, pattern: 'ANSI37', scale: r2(0.5 * sc), layer: SL.concHatch });
+    if (!bare) out.push({ type: 'hatch', boundary: r, pattern: 'ANSI37', scale: r2(0.5 * sc), layer: SL.concHatch });
     balBoxes.push(box);
     lowered++;
   }
@@ -764,15 +891,15 @@ export function framingPlan({ spec, level = 0, slab = 120, name = '', prefix = '
     text(t, q.at, h, q.al);
   };
   const common = colMarks.map((mk) => colInfo.filter((c) => c.mark === mk)).sort((a, b) => b.length - a.length)[0] ?? [];
-  if (common.length) labelAt(common.reduce((m, c) => (c.p[0] + c.p[1] < m.p[0] + m.p[1] ? c : m)), common[0].mark, 2 * sc);
-  for (const c of colInfo) if (!common.includes(c)) labelAt(c, c.mark, 2 * sc);
+  if (common.length && !bare) labelAt(common.reduce((m, c) => (c.p[0] + c.p[1] < m.p[0] + m.p[1] ? c : m)), common[0].mark, 2 * sc);
+  for (const c of colInfo) if (!common.includes(c) && !bare) labelAt(c, c.mark, 2 * sc);
   const legend = !columns.length ? null
     : `${lang === 'en' ? 'COLUMNS' : 'CỘT'}: ${columns.map((c) => `${c.name} (${c.size})`).join(', ')}${columns.length > 1 ? (lang === 'en' ? `; NOT MARKED: ${common[0].mark}` : `; CỘT KHÔNG GHI KÝ HIỆU: ${common[0].mark}`) : ''}`;
   // beam names along the beams: on the upper / left side at the middle when that is clear of the stair openings, the
   // pads, the columns and the other labels, else further along or on the other side; off the lowered slabs if it can
   const hard = [...stairBoxes, ...colBoxes];
   const soft = [...lowBoxes, ...balBoxes];
-  for (const g of segs) {
+  for (const g of bare ? [] : segs) {
     const t = `${g.name} (${g.b}x${g.h})`, h = 2.2 * sc;
     const w = [...t].length * 0.72 * h, hh = 1.4 * h;
     const rot = readable(g.d);
@@ -780,8 +907,9 @@ export function framingPlan({ spec, level = 0, slab = 120, name = '', prefix = '
     const first = g.n[1] < -1e-9 || (Math.abs(g.n[1]) < 1e-9 && g.n[0] > 0) ? mul2(g.n, -1) : g.n;
     const cands = [];
     for (const f of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.12, 0.88]) {
-      for (const side of [first, mul2(first, -1)]) {
-        const c = add2(add2(g.A, mul2(g.d, g.L * f)), mul2(side, g.b / 2 + 1.6 * sc));
+      // over strips or a raft the names also stand further off, clear of the lines of the ribs
+      for (const [side, off] of (deep ? [1.6, 5, 8.5] : [1.6]).flatMap((o) => [[first, o], [mul2(first, -1), o]])) {
+        const c = add2(add2(g.A, mul2(g.d, g.L * f)), mul2(side, g.b / 2 + off * sc));
         const box = upright ? [c[0] - hh / 2, c[1] - w / 2, c[0] + hh / 2, c[1] + w / 2]
           : Math.abs(rot) < 1 ? [c[0] - w / 2, c[1] - hh / 2, c[0] + w / 2, c[1] + hh / 2]
             : [c[0] - w / 2, c[1] - w / 2, c[0] + w / 2, c[1] + w / 2];
@@ -791,6 +919,18 @@ export function framingPlan({ spec, level = 0, slab = 120, name = '', prefix = '
     const free = (q) => !hard.some((b) => hit(q.box, b)) && !taken.some((b) => hit(q.box, b));
     const q = cands.find((x) => free(x) && !crossed(x.box) && !soft.some((b) => hit(x.box, b))) ?? cands.find((x) => free(x) && !crossed(x.box)) ?? cands.find(free) ?? cands[0];
     text(t, q.c, h, 'middle_center', rot);
+  }
+  // the strips and the ribs of the raft, beside their rib; the thickness of the raft in its largest panel
+  for (const q of deep ? [...deep.strips, ...(deep.raft?.ribs ?? [])] : []) {
+    const t = q.B ? `${q.mark} (B=${q.B}, ${q.b}x${q.H})` : `${q.mark} (${q.b}x${q.H})`, h = 2.2 * sc, w = [...t].length * 0.72 * h, hh = 1.4 * h, alongX = q.dir === 'x';
+    const cands = [];
+    for (const f of [0.5, 0.35, 0.65, 0.22, 0.78, 0.12, 0.88]) for (const side of alongX ? [-1, 1] : [1, -1]) for (const off of [1.6, 5, 8.5]) {
+      const u = q.u0 + (q.u1 - q.u0) * f, v = q.c + side * (q.b / 2 + off * sc), c = alongX ? [u, v] : [v, u];
+      cands.push({ c, box: alongX ? [c[0] - w / 2, c[1] - hh / 2, c[0] + w / 2, c[1] + hh / 2] : [c[0] - hh / 2, c[1] - w / 2, c[0] + hh / 2, c[1] + w / 2] });
+    }
+    const free = (x) => ![...hard, ...taken].some((b) => hit(x.box, b));
+    const best = cands.find((x) => free(x) && !crossed(x.box)) ?? cands.find(free) ?? cands[0];
+    text(t, best.c, h, 'middle_center', alongX ? 0 : 90);
   }
   // the columns planted on a beam, named after the beams (a short name, clear of theirs)
   for (const q of plantedPts) labelAt({ p: q.at, size: q.size }, lang === 'en' ? 'PLANTED COLUMN' : 'CỘT CẤY', 1.8 * sc);
@@ -831,8 +971,8 @@ export function framingPlan({ spec, level = 0, slab = 120, name = '', prefix = '
   const allLow = !!main && lowRoom(main[0]);
   const s2 = allLow ? (lang === 'en' ? `S2 - RC SLAB ${slab}, -50` : `S2 - SÀN BTCT DÀY ${slab}, HẠ 50`) : (lang === 'en' ? 'S2 - SLAB -50' : 'S2 - SÀN HẠ 50');
   for (const [n, poly] of foundation ? [] : entries) if (!STAIR_ROOM.test(n) && lowRoom(n)) inRoom(s2, poly, 2 * sc, stairBoxes);
-  if (main && !foundation && !allLow) inRoom(`S1 - ${lang === 'en' ? 'RC SLAB' : 'SÀN BTCT DÀY'} ${slab}`, main[1], 2.5 * sc, stairBoxes);
-  for (const b of balBoxes) {
+  if (main && !foundation && !allLow && !bare) inRoom(`S1 - ${lang === 'en' ? 'RC SLAB' : 'SÀN BTCT DÀY'} ${slab}`, main[1], 2.5 * sc, stairBoxes);
+  for (const b of bare ? [] : balBoxes) {
     const poly = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
     const long = lang === 'en' ? `BC - CANTILEVER BALCONY ${slab}, -50` : `BC - BAN CÔNG CÔNG XÔN DÀY ${slab}, HẠ 50`;
     const short = lang === 'en' ? 'BC - BALCONY -50' : 'BC - BAN CÔNG HẠ 50';
@@ -844,7 +984,11 @@ export function framingPlan({ spec, level = 0, slab = 120, name = '', prefix = '
     const c = [EX1 + ext + 2 * rB + 8 * sc, EY1];
     const en = lang === 'en';
     const lines = [
-      ...footings.map((f) => (en ? `PAD FOOTING ${f.name} ${f.size} (${f.count} No.)` : `MÓNG ĐƠN ${f.name} ${f.size} (SL ${f.count})`)),
+      ...footings.map((f) => {
+        const kind = { strip: en ? 'STRIP FOOTING' : 'MÓNG BĂNG', raft: en ? 'RAFT' : 'MÓNG BÈ', rib: en ? 'RAFT RIB' : 'SƯỜN MÓNG' }[f.kind] ?? (en ? 'PAD FOOTING' : 'MÓNG ĐƠN');
+        const size = f.kind === 'strip' ? f.size.replace(/, (\d+), /, en ? ', FLANGE $1, RIB ' : ', CÁNH DÀY $1, SƯỜN ') : f.size;
+        return `${kind} ${f.name} ${size} (${en ? `${f.count} No.` : `SL ${f.count}`})`;
+      }),
       en ? `BOTTOM ${fmtLv(-(foundation.depth ?? 1500))}` : `ĐÁY MÓNG ${fmtLv(-(foundation.depth ?? 1500))}`,
       en ? 'GROUND BEAMS GB UNDER THE WALLS' : 'GIẰNG MÓNG GM DƯỚI TƯỜNG',
       ...(legend ? [legend] : []),
@@ -852,12 +996,12 @@ export function framingPlan({ spec, level = 0, slab = 120, name = '', prefix = '
     ];
     lines.forEach((l, i) => text(`${i + 1}. ${l}`, [c[0], c[1] - i * 4.5 * sc], 2.5 * sc, 'left'));
   }
-  const t = foundation
+  const t = named ?? (foundation
     ? (lang === 'en' ? 'FOUNDATION PLAN' : 'MẶT BẰNG MÓNG, GIẰNG MÓNG')
-    : lang === 'en' ? `STRUCTURAL PLAN - SLAB ${name} (${fmtLv(level)})` : `MẶT BẰNG KẾT CẤU SÀN ${name} (${fmtLv(level)})`;
+    : lang === 'en' ? `STRUCTURAL PLAN - SLAB ${name} (${fmtLv(level)})` : `MẶT BẰNG KẾT CẤU SÀN ${name} (${fmtLv(level)})`);
   const ty = EY0 - ext - 2 * rB - 12 * sc;
   out.push(...viewTitle(t.replace(/\s+/g, ' ').trim(), (EX0 + EX1) / 2, ty, sc, SL.text, lang));
-  if (legend && !foundation) out.push({ type: 'text', text: legend, at: P((EX0 + EX1) / 2, ty - 12 * sc), height: r2(2.5 * sc), align: 'center', layer: SL.text, style: TEXT_STYLE });
+  if (legend && !foundation && !bare) out.push({ type: 'text', text: legend, at: P((EX0 + EX1) / 2, ty - 12 * sc), height: r2(2.5 * sc), align: 'center', layer: SL.text, style: TEXT_STYLE });
   return {
     entities: out, assumed,
     // the ground beams have no slab on them (the ground floor slab lies on the ground)
@@ -866,7 +1010,8 @@ export function framingPlan({ spec, level = 0, slab = 120, name = '', prefix = '
     // for the structural calculation: every beam line with its supports, the ends that rest on another beam
     // (on: its index in members, -1: a free end) and the column points
     members: segs.map((g) => ({ name: g.name, A: g.A, B: g.B, d: g.d, L: g.L, b: g.b, h: g.h, supports: g.supports, frame: !!g.frame, rests: g.rests })),
-    columnPoints: cols,
+    columnPoints: cols, columnSizes: cols.map((c) => drawnSize(c) ?? null), loose: loose.map((c) => c.p),
+    ...(bare ? { taken: [...taken, ...colBoxes, ...stairBoxes], wells: stairBoxes, outline: { min: [EX0, EY0], max: [EX1, EY1] }, drawn: segs.flatMap((g) => [-0.5, 0.5].map((q) => [add2(g.A, mul2(g.n, q * g.b)), add2(g.B, mul2(g.n, q * g.b))])), extent: { min: [EX0, ty], max: [EX1 + ext + 2 * rB, EY1 + ext + 2 * rB] } } : {}),
   };
 }
 
@@ -910,7 +1055,7 @@ export function beamSchedule({ beams, scale = 25, cover = 25, perRow = 3, lang =
     // the flange stops short of the depth dimension (7 mm left of the web), whose text stands beside it
     const fl = flange ? Math.min(1.6 * b, 6 * sc) : 0;
     const left = Math.max(11.5 * sc, level ? 2.1 * sc - tagX + [...level].length * 0.72 * 2.5 * sc + sc : 0, fl);
-    const title = `${lang === 'en' ? 'BEAM' : 'DẦM'} ${bm.name} (${b}x${h}) - SL: ${String(bm.count ?? 1).padStart(2, '0')}`;
+    const title = `${lang === 'en' ? 'BEAM' : 'DẦM'} ${bm.name} (${b}x${h}) - ${lang === 'en' ? 'QTY' : 'SL'}: ${String(bm.count ?? 1).padStart(2, '0')}`;
     return { bm, b, h, slab, flange, fl, bars, st, level, tagX, left, r1: right('support', st.support), r2: right('span', st.span), title, titleW: [...title].length * 0.8 * 3.5 * sc };
   });
   const left = Math.max(...items.map((q) => q.left));
@@ -955,7 +1100,7 @@ export function structureNotes({ at = [0, 0], scale = 50, lang = 'vi', concrete 
   const sc = scale, th = 2.5 * sc;
   const out = [], assumed = [];
   const en = lang === 'en', tr = (vi, e) => (en ? e : vi);
-  const C = { main: concrete.main ?? 'B20 (M250)', minor: concrete.minor ?? 'B15 (M200)', lean: concrete.lean ?? 'B7,5 (M100)' };
+  const C = { main: concrete.main ?? 'B20 (M250)', minor: concrete.minor ?? 'B15 (M200)', lean: concrete.lean ?? (en ? 'B7.5 (M100)' : 'B7,5 (M100)') };
   if (concrete.main === undefined) assumed.push({ item: 'concrete.main', value: C.main });
   const CV = {
     [tr('Móng (có bê tông lót)', 'Footings (on lean concrete)')]: cover.footing ?? 50, [tr('Dầm móng', 'Ground beams')]: cover.ground_beam ?? 30,

@@ -43,7 +43,7 @@ export function scaleCheck(calibrate, chains) {
 
 
 const CODE = /^\s*([A-Z]{2,3})\s*-\s*(\d{1,3})\b/;
-const numOf = (v) => {
+export const numOf = (v) => {
   if (typeof v === 'number') return v;
   const t = String(v ?? '').trim().replace(/\s/g, '');
   if (!/^-?[\d.,]+$/.test(t)) return NaN;

@@ -1,7 +1,10 @@
 // Measurement rules as data: what a bill counts, apart from the geometry. Every quantity line carries two numbers:
 // the geometric net (what is really there, every opening deducted) and the measured quantity by a rule set. The
 // default set follows Phụ lục VI of Thông tư 13/2021/TT-BXD (clause 5.4 as amended by Thông tư 01/2025/TT-BXD), the
-// last detailed Vietnamese text on measuring quantities; a company's own rules are given as another set.
+// last detailed Vietnamese text on measuring quantities (Thông tư 37/2026/TT-BXD replaced that circular and Quyết định
+// 1041/QĐ-BXD gives principles only, no thresholds); a company's own rules are given as another set, inline or as a JSON
+// file (rules: "D:/.../quy-tac-cong-ty.json", or the extension setting / AUTOCAD_MCP_RULES for every bill).
+import fs from 'node:fs';
 
 /** A rule set. Areas in m², volumes in m³, lengths in mm. */
 export const RULE_SETS = {
@@ -30,14 +33,58 @@ export const RULE_SETS = {
 
 export const DEFAULT_RULES = 'PL6';
 
-/** The rule set by name or as given (an object: its fields over the default set). */
+const MEMBERS = ['slab', 'beam', 'wall', 'column'];
+
+/** A company's rule set checked: the fields a set may give, each of the right kind (a wrong one is named). */
+export function checkRuleSet(r, where = 'rules') {
+  if (!r || typeof r !== 'object' || Array.isArray(r)) throw new Error(`${where}: a rule set is an object {name, base, void, junction, reveals, decimals}`);
+  const known = ['name', 'base', 'void', 'junction', 'reveals', 'decimals', 'note'];
+  const extra = Object.keys(r).filter((k) => !known.includes(k));
+  if (extra.length) throw new Error(`${where}: unknown field ${extra.join(', ')} (a rule set takes ${known.join(', ')})`);
+  if (r.base !== undefined && !RULE_SETS[String(r.base).toUpperCase()]) throw new Error(`${where}.base: unknown rule set "${r.base}" (${Object.keys(RULE_SETS).join(', ')})`);
+  for (const [k, v] of Object.entries(r.void ?? {})) {
+    if (!['finish', 'masonry', 'formwork', 'concrete'].includes(k)) throw new Error(`${where}.void.${k}: the thresholds are finish, masonry, formwork (m²) and concrete (m³)`);
+    if (typeof v !== 'number' || !(v >= 0)) throw new Error(`${where}.void.${k}: a number, 0 or more`);
+  }
+  if (r.junction !== undefined && (!Array.isArray(r.junction) || r.junction.some((m) => !MEMBERS.includes(m)))) throw new Error(`${where}.junction: an order of ${MEMBERS.join(', ')}`);
+  if (r.decimals !== undefined && !(Number.isInteger(r.decimals) && r.decimals >= 0 && r.decimals <= 4)) throw new Error(`${where}.decimals: 0 to 4`);
+  if (r.reveals !== undefined && typeof r.reveals !== 'boolean') throw new Error(`${where}.reveals: true or false`);
+  return r;
+}
+
+/** A rule set kept in a JSON file (a company's own), checked. */
+export function ruleFile(file) {
+  let r;
+  try {
+    r = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  } catch (e) {
+    throw new Error(`rules: cannot read the rule set file ${file}: ${e.message}`);
+  }
+  return checkRuleSet(r, `rules file ${file}`);
+}
+
+// the default of every bill: AUTOCAD_MCP_RULES (a rule set name or the path of a JSON file), else Phụ lục VI
+const envRules = () => {
+  // a path copied with "Copy as path" comes in quotes
+  const v = String(process.env.AUTOCAD_MCP_RULES ?? '').trim().replace(/^["']|["']$/g, '').trim();
+  return v && !/^\$\{/.test(v) ? v : null;
+};
+
+/** The rule set by name, by file (a .json path) or as given (an object: its fields over the default set). */
 export function ruleSet(rules) {
-  if (!rules) return RULE_SETS[DEFAULT_RULES];
+  if (!rules) {
+    const d = envRules();
+    return d ? ruleSet(d) : RULE_SETS[DEFAULT_RULES];
+  }
   if (typeof rules === 'string') {
+    const name = rules.trim().replace(/^["']|["']$/g, '').trim();
+    if (/\.json$/i.test(name)) return ruleSet(ruleFile(name));
+    rules = name;
     const r = RULE_SETS[rules.toUpperCase()];
-    if (!r) throw new Error(`rules: unknown rule set "${rules}" (${Object.keys(RULE_SETS).join(', ')})`);
+    if (!r) throw new Error(`rules: unknown rule set "${rules}" (${Object.keys(RULE_SETS).join(', ')}, or the path of a .json rule set file)`);
     return r;
   }
+  checkRuleSet(rules);
   const base = RULE_SETS[String(rules.base ?? DEFAULT_RULES).toUpperCase()] ?? RULE_SETS[DEFAULT_RULES];
   return { ...base, ...rules, void: { ...base.void, ...(rules.void || {}) } };
 }

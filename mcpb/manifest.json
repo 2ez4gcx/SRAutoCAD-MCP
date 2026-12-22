@@ -3,9 +3,9 @@
   "manifest_version": "0.3",
   "name": "srautocad-mcp",
   "display_name": "SRAutoCAD MCP",
-  "version": "1.0.0",
+  "version": "1.10.0",
   "description": "AutoCAD MCP with SwarmRebuild: everything AutoCAD MCP does (AI drafting, checks and quantities of construction sets in AutoCAD 2021-2024), plus a SwarmRebuild show that replays an existing drawing with up to 30 cursors for demo videos.",
-  "long_description": "SRAutoCAD MCP is AutoCAD MCP 1.4.0 with **SwarmRebuild** built into its bridge. It installs beside AutoCAD MCP without clashing: its own add-in (**SRAutoCAD MCP Bridge**, socket 127.0.0.1:9878), its own AutoCAD commands (SRMCPSTATUS, SRSWARM...) and its own settings.\n\n- **SwarmRebuild** (`swarm_rebuild`, `swarm_status`, `swarm_stop`): up to 30 coloured cursors replay an existing DWG into the open drawing stroke by stroke (grids first, then the main work, then dimensions and text typed letter by letter), timed to the seconds you give, for a demo video. It is an animation of a finished drawing, not AI drawing it; the source file is only read. Typed in AutoCAD: SRSWARM / SRSWARMSTOP.\n- No Python or Node.js install needed: runs on the Node.js built into Claude Desktop.\n- First time: ask Claude to run the `install_autocad_bridge` tool, then restart AutoCAD (choose *Always load* if it asks about the unsigned add-in).\n- `draw_plan` draws a complete plan in one step: walls with clean junctions and material hatch, doors and windows cut into the walls, columns, grids with bubbles, stairs, rooms whose areas are measured from the walls, and exterior dimension chains, all on a professional layer standard (A-WALL, A-DOOR, S-GRID, A-ANNO-DIMS...).\n- Reference images: `view_image` (zoom and pixel grid), `attach_image` (calibrated underlay), `screenshot` to compare.\n- Construction sets from the same plan, each its own file: architecture, structure (with a preliminary TCVN calculation), interior, electrical (lighting and power plans, circuits, single-line and riser diagrams, load calculation) and plumbing (supply and drainage plans, riser diagrams, septic tank, calculation), with quantities and live Excel workbooks.\n- Quantities by layer/block (`quantity_takeoff`, CSV), drawing QA (`check_drawing`), sheets with title block (`create_layout`) and PDF export.\n- Every drawing edit is one Undo step.\n- Requires full AutoCAD 2021-2024 on Windows (not AutoCAD LT).\n- Sets in Vietnamese (TCVN conventions) or English (`language: \"en\"`).\n- Drawings made by AutoCAD MCP and by SRAutoCAD MCP can be edited by either: they keep the same view records in the drawing.",
+  "long_description": "SRAutoCAD MCP is AutoCAD MCP 1.10.0 with **SwarmRebuild** built into its bridge. It installs beside AutoCAD MCP without clashing: its own add-in (**SRAutoCAD MCP Bridge**, socket 127.0.0.1:9878), its own AutoCAD commands (SRMCPSTATUS, SRSWARM...) and its own settings.\n\n- **SwarmRebuild** (`swarm_rebuild`, `swarm_status`, `swarm_stop`): up to 30 coloured cursors replay an existing DWG into the open drawing stroke by stroke (grids first, then the main work, then dimensions and text typed letter by letter), timed to the seconds you give, for a demo video. It is an animation of a finished drawing, not AI drawing it; the source file is only read. Typed in AutoCAD: SRSWARM / SRSWARMSTOP.\n- No Python or Node.js install needed: runs on the Node.js built into Claude Desktop.\n- First time: ask Claude to run the `install_autocad_bridge` tool, then restart AutoCAD (choose *Always load* if it asks about the unsigned add-in).\n- `draw_plan` draws a complete plan in one step: walls with clean junctions and material hatch, doors and windows cut into the walls, columns, grids with bubbles, stairs, rooms whose areas are measured from the walls, and exterior dimension chains, all on a professional layer standard (A-WALL, A-DOOR, S-GRID, A-ANNO-DIMS...).\n- Reference images: `view_image` (zoom and pixel grid), `attach_image` (calibrated underlay), `screenshot` to compare.\n- Construction sets from the same plan, each its own file: architecture, structure (with a preliminary TCVN calculation), interior, electrical (lighting and power plans, circuits, single-line and riser diagrams, load calculation) plumbing (supply and drainage plans, riser diagrams, septic tank, calculation), air conditioning and ventilation (loads, units, ducts) and fire protection layouts, with quantities and live Excel workbooks.\n- Quantities by layer/block (`quantity_takeoff`, CSV), drawing QA (`check_drawing`), sheets with title block (`create_layout`) and PDF export.\n- Every drawing edit is one Undo step.\n- Requires full AutoCAD 2021-2024 on Windows (not AutoCAD LT).\n- Sets in Vietnamese (TCVN conventions) or English (`language: \"en\"`).\n- Drawings made by AutoCAD MCP and by SRAutoCAD MCP can be edited by either: they keep the same view records in the drawing.",
   "author": {
     "name": "Khuong Doan"
   },
@@ -26,7 +26,9 @@
       ],
       "env": {
         "AUTOCAD_MCP_PORT": "${user_config.port}",
-        "AUTOCAD_MCP_TIMEOUT": "${user_config.timeout}"
+        "AUTOCAD_MCP_TIMEOUT": "${user_config.timeout}",
+        "AUTOCAD_MCP_CONFIRM": "${user_config.confirm_assumptions}",
+        "AUTOCAD_MCP_RULES": "${user_config.rules}"
       }
     }
   },
@@ -156,6 +158,10 @@
       "description": "Define a block from entity specs"
     },
     {
+      "name": "insert_plan_symbols",
+      "description": "A SketchUp model in 2D: furniture as blocks, walls, doors, ceiling plan with heights, elevations; updated when the model changes"
+    },
+    {
       "name": "transform_entities",
       "description": "Move, copy, rotate, scale, mirror, array, offset, explode"
     },
@@ -198,6 +204,14 @@
     {
       "name": "attach_image",
       "description": "Attach a reference image as a calibrated underlay"
+    },
+    {
+      "name": "import_pdf",
+      "description": "Redraw a PDF drawing page: real dimensions and text, at scale"
+    },
+    {
+      "name": "retype_pdf_text",
+      "description": "Replace text a PDF drew as strokes with real text"
     },
     {
       "name": "import_drawing",
@@ -252,6 +266,14 @@
       "description": "Beam schedule (bảng mặt cắt dầm) of the structural set"
     },
     {
+      "name": "draw_slab_rebar_plan",
+      "description": "Slab reinforcement plan (mặt bằng bố trí thép sàn) with its bar table"
+    },
+    {
+      "name": "draw_column_schedule",
+      "description": "Column schedule (bảng thống kê cột): sections, table, elevations with laps and ties"
+    },
+    {
       "name": "structural_calc",
       "description": "Preliminary structural calculation (bảng tính kết cấu sơ bộ) of the frame of the plan of draw_plan, for the structural set"
     },
@@ -269,7 +291,7 @@
     },
     {
       "name": "draw_door_schedule",
-      "description": "Door and window schedule of the architectural set (bảng thống kê cửa đi, cửa sổ) from the plan of draw_plan"
+      "description": "Door and window schedule of the architectural set (bảng thống kê cửa đi, cửa sổ) from the plan of draw_plan or the doors of a SketchUp model"
     },
     {
       "name": "draw_stair_detail",
@@ -304,6 +326,14 @@
       "description": "Reflected ceiling plan (mặt bằng trần đèn)"
     },
     {
+      "name": "draw_key_plan",
+      "description": "Key plans: door and window location plan with a table of the tags, or elevation key plan with a key in each room"
+    },
+    {
+      "name": "draw_detail_callout",
+      "description": "Detail callout: detail number over the sheet number (a field of that layout) with a leader"
+    },
+    {
       "name": "draw_interior_elevation",
       "description": "Interior elevations (triển khai mặt đứng nội thất) of the walls of one room, seen from inside, side by side"
     },
@@ -322,6 +352,10 @@
     {
       "name": "material_schedule",
       "description": "Finish and material schedule (bảng thống kê vật liệu hoàn thiện)"
+    },
+    {
+      "name": "furniture_schedule",
+      "description": "Furniture schedule counted from the blocks, compared with a bill"
     },
     {
       "name": "draw_electrical_plan",
@@ -350,6 +384,30 @@
     {
       "name": "draw_mep_notes",
       "description": "General notes, legend and abbreviations of the electrical or plumbing set"
+    },
+    {
+      "name": "draw_cable_tray_plan",
+      "description": "Cable trays, conduit runs and data outlets over a plan"
+    },
+    {
+      "name": "cable_tray_schedule",
+      "description": "Bill of quantities of trays, supports, conduit, wires and data cables"
+    },
+    {
+      "name": "draw_hvac_plan",
+      "description": "Air conditioning and ventilation plan (mặt bằng điều hòa, thông gió): loads, units, pipes, ducts, fresh air"
+    },
+    {
+      "name": "hvac_schedule",
+      "description": "Bill of quantities of air conditioning and ventilation, cooling loads, live Excel"
+    },
+    {
+      "name": "draw_fire_plan",
+      "description": "Fire protection plan: alarm, sprinklers and hose cabinets, extinguishers and exit signs"
+    },
+    {
+      "name": "fire_schedule",
+      "description": "Count of the fire protection by room and floor, live Excel"
     },
     {
       "name": "swarm_rebuild",
@@ -407,6 +465,20 @@
       "default": 120,
       "min": 10,
       "max": 3600,
+      "required": false
+    },
+    "confirm_assumptions": {
+      "type": "boolean",
+      "title": "Confirm assumptions before drawing",
+      "description": "When a drawing request leaves values out (wall thickness, heights, roof, finishes...), list the values that would be assumed and wait for confirmation before drawing (default on).",
+      "default": true,
+      "required": false
+    },
+    "rules": {
+      "type": "string",
+      "title": "Measurement rules",
+      "description": "The rule set of every bill of quantities: PL6 (Appendix VI of Circular 13/2021, the default), NET (the geometry as it is), or the full path of your company rule set (.json, see docs/rules-template.json).",
+      "default": "PL6",
       "required": false
     }
   }

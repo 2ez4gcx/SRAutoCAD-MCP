@@ -9,14 +9,25 @@ import { buildPlan, hull, planAssumptions, PlanError, uStairGeom } from '../src/
 import { beamDetail, beamSchedule, footingDetail, framingPlan, kgPerM, rcSection, rebarSchedule, structureNotes } from '../src/structure.mjs';
 import { coverSheet, drawingList, fitScale, layerSpecs, layerStyles, ROLE, styleParams, titleBlock } from '../src/standards.mjs';
 import { symbolDef } from '../src/symbols.mjs';
+import { alignment, alreadyThere, cadName, packPieces, piecesBounds, planSymbolBlocks, symbolUpdate, unpackPieces } from '../src/plansymbols.mjs';
+import { compareSchedule, furnitureGroup, furnitureSchedule, pieceTags, scheduleSheet, scheduleTable } from '../src/furnschedule.mjs';
+import { circuitTable, readCable, supportsAlong, trayDesign, trayNotes, trayPlan, trayQuantities, traySheet, trayTable, turnFromWalls } from '../src/cabletray.mjs';
+import { viewId } from '../src/views.mjs';
+import { doorSets, fileKind, frameOf, heightTexts, lineRow, linesUpdate, lookName, modelDoorTypes, modelLines, regionsOf, unknownParts } from '../src/modelview.mjs';
 import { doorSchedule } from '../src/doors.mjs';
 import { roofPlan } from '../src/roof.mjs';
 import { stairDetail } from '../src/stair.mjs';
+import { ductSize, hvacDesign, hvacPlan, hvacQuantities, joinHvac, loadSheet } from '../src/hvac.mjs';
+import { fireDesign, fireNeeds, firePlan, fireQuantities, headPipe, joinFloors } from '../src/fire.mjs';
+import { areaOf, pipeNet, router, shareSpaces, withoutBoxes } from '../src/routes.mjs';
 import { eccentricColumn, analyseBeam, calcCsv, calcSheet, chooseBars, CONCRETE, flexure, STEEL, stirrups, structuralCalc, supportMoments } from '../src/calc.mjs';
-import { boqCsv, boqSheets } from '../src/boq.mjs';
+import { boqCsv, boqSheets, rebarGroups } from '../src/boq.mjs';
+import { detailsOf, stripDetail } from '../src/foundation.mjs';
+import { columnBarFaces, columnElevations, columnSchedule, slabBars, slabOf, slabRebarNotes, slabRebarPlan } from '../src/rebarplan.mjs';
 import { finishQuantities } from '../src/archboq.mjs';
 import { finishWorkbook, howFormula, kcWorkbook } from '../src/workbooks.mjs';
 import { defaultFixtures, inside } from '../src/mep.mjs';
+import { textWidth as measured } from '../src/standards.mjs';
 import { electricalDesign, electricalPlan, electricalQuantities, singleLineDiagram } from '../src/electrical.mjs';
 import { aForNorm, kForN, plumbingBasis, plumbingDesign, plumbingPlan, plumbingQuantities, plumbingRisers, septicDetail, supplyFlow } from '../src/plumbing.mjs';
 import { electricalWorkbook, plumbingWorkbook } from '../src/mepbooks.mjs';
@@ -29,6 +40,328 @@ const test = (name, fn) => tests.push([name, fn]);
 const near = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol;
 const hasPt = (pts, p, tol = 1e-6) => pts.some((q) => near(q[0], p[0], tol) && near(q[1], p[1], tol));
 const area = (pts) => Math.abs(pts.reduce((s, p, i) => s + p[0] * pts[(i + 1) % pts.length][1] - pts[(i + 1) % pts.length][0] * p[1], 0) / 2);
+
+test('plan symbols of SketchUp: one block per kind, inserts with turn and mirror, layers', () => {
+  const data = {
+    unit: 'mm',
+    symbols: [
+      { name: 'Chair 01', label: 'Chair', size: [520, 540, 820], base: [0, 0], layer: 'A-FURN', entities: [
+        { type: 'polyline', points: [[-260, -270], [260, -270], [260, 270], [-260, 270]], closed: true, layer: '0' },
+        { type: 'polyline', points: [[-200, 200]], layer: '0' }, { type: 'mesh' }] },
+      { name: 'Counter:A', size: [4056, 914, 1100], entities: [
+        { type: 'polyline', points: [[0, 0], [4056, 0]], layer: 'A-FURN-CUT' }, { type: 'circle', center: [0, 0], radius: 50, layer: '0' }] },
+      { name: 'Counter;A', entities: [{ type: 'line', from: [0, 0], to: [1, 1] }] },
+      { name: 'Unused', entities: [{ type: 'line', from: [0, 0], to: [1, 1] }] },
+      { name: 'Empty', entities: [] },
+    ],
+    instances: [
+      ...Array.from({ length: 19 }, (_, i) => ({ symbol: 'Chair 01', at: [i * 600, 0], rotation: 90, scale: [1, 1], layer: 'A-FURN', tag: 'FN-01 Chair' })),
+      { symbol: 'Chair 01', at: [0, 2000], rotation: 270, scale: [1, -1], mirror: true, layer: 'A-FURN' },
+      { symbol: 'Counter:A', at: [5000, 5000], rotation: 0, scale: [1, 1], layer: 'A-FLOR-CASE' },
+      { symbol: 'Counter;A', at: [0, 0], layer: 'A-FLOR-CASE' },
+      { symbol: 'Nope', at: [0, 0] },
+      { symbol: 'Empty', at: [0, 0] },
+    ],
+    unnamed: [{ symbol: 'Chair 01', count: 20 }],
+  };
+  const r = planSymbolBlocks(data, { prefix: 'SU-', offset: [100, 200] });
+  assert.deepEqual(r.blocks.map((b) => b.name), ['SU-Chair 01', 'SU-Counter_A', 'SU-Counter_A_2', 'SU-Unused']);
+  assert.equal(r.blocks[0].entities.length, 1);
+  assert.equal(r.blocks[0].description, 'Chair 520x540x820');
+  assert.equal(r.blocks[1].entities[0].layer, 'A-FURN-CUT');
+  assert.equal(r.blocks[1].entities[1].layer, '0');
+  assert.equal(r.summary.pieces, 22);
+  assert.deepEqual(r.summary.by_symbol[0], { name: 'SU-Chair 01', count: 20 });
+  assert.deepEqual(r.summary.by_layer, { 'A-FURN': 20, 'A-FLOR-CASE': 2 });
+  assert.equal(r.summary.unnamed, 20);
+  const m = r.inserts.find((i) => i.at[1] === 2200);
+  assert.deepEqual(m, { type: 'block', name: 'SU-Chair 01', at: [100, 2200], rotation: 270, scale: [1, -1], layer: 'A-FURN' });
+  assert.deepEqual(r.inserts[0].at, [100, 200]);
+  assert.ok(r.layers.includes('A-FURN-CUT') && r.layers.includes('A-FLOR-CASE'));
+  assert.ok(r.warnings.some((w) => /1 pieces name no symbol/.test(w)));
+  assert.ok(r.warnings.some((w) => /2 entities .* left out/.test(w)));
+  assert.ok(r.warnings.some((w) => /1 symbols have no piece/.test(w)));
+  assert.ok(r.warnings.some((w) => /symbol Empty has nothing to draw/.test(w)));
+  // tags of the model as layers, a layer renamed, one kind only
+  const t = planSymbolBlocks(data, { tag_layers: true, layers: { 'A-FURN-CUT': 'I-CUT' }, only: ['Chair 01', 'Counter:A'] });
+  assert.equal(t.inserts[0].layer, 'FN-01 Chair');
+  assert.equal(t.inserts[0].name, 'Chair 01');
+  assert.equal(t.blocks[1].entities[0].layer, 'I-CUT');
+  assert.equal(t.inserts.length, 21);
+  assert.equal(cadName(' a<b>|c '), 'a_b__c');
+  assert.throws(() => planSymbolBlocks({}), /not a plan_symbols file/);
+});
+
+test('furniture on the plan by two common points: offset, turn, wrong points refused', () => {
+  const a = alignment({ model: [[0, 0], [8000, 0]], plan: [[1000, 1000], [1000, 9000]] });
+  assert.deepEqual([a.rotation, a.offset, a.error], [90, [1000, 1000], 0]);
+  // points read 5 mm off do not leave the furniture off the square, and the miss is told
+  const b = alignment({ model: [[0, 0], [8000, 0]], plan: [[1000, 1000], [9003, 1005]] });
+  assert.equal(b.rotation, 0);
+  assert.ok(b.error > 1 && b.error < 4 && b.notes.length === 2);
+  // a building at an angle keeps its angle
+  const t = 30 * Math.PI / 180;
+  const c = alignment({ model: [[100, 200], [10100, 200]], plan: [[5000, 5000], [5000 + 10000 * Math.cos(t), 5000 + 10000 * Math.sin(t)]] });
+  assert.ok(near(c.rotation, 30, 1e-6) && c.error < 0.01);
+  assert.deepEqual(alignment({ model: [[10, 20]], plan: [[110, 220]] }).offset, [100, 200]);
+  assert.deepEqual(alignment({ model: [[1000, 0]], plan: [[0, 0]], rotation: 180 }).offset, [1000, 0]);
+  assert.throws(() => alignment({ model: [[0, 0], [1000, 0]], plan: [[0, 0], [1200, 0]] }), /not the same two places/);
+  assert.throws(() => alignment({ model: [[0, 0], [1000, 0]], plan: [[0, 0], [25400, 0]] }), /inches/);
+  assert.throws(() => alignment({ model: [[0, 0], [8, 0]], plan: [[0, 0], [8000, 0]] }), /metres/);
+  assert.throws(() => alignment({ model: [[0, 0], [100, 0]], plan: [[0, 0], [100, 0]] }), /far from each other/);
+  assert.throws(() => alignment({ model: [[0, 0]], plan: [[0, 0], [1, 1]] }), /same one or two points/);
+  // every corner of a mirrored, turned piece lands where the turned model has it
+  const data = {
+    symbols: [{ name: 'L', base: [0, 0], entities: [{ type: 'polyline', points: [[0, 0], [600, 0], [600, 200]], layer: '0' }] }],
+    instances: [{ symbol: 'L', at: [1000, 500], rotation: 90, scale: [1, -1] }],
+  };
+  const world = (i, p) => {
+    const r = i.rotation * Math.PI / 180, x = p[0] * i.scale[0], y = p[1] * i.scale[1];
+    return [i.at[0] + x * Math.cos(r) - y * Math.sin(r), i.at[1] + x * Math.sin(r) + y * Math.cos(r)];
+  };
+  const p0 = planSymbolBlocks(data).inserts[0], p1 = planSymbolBlocks(data, { rotation: 90, offset: [1000, 1000] }).inserts[0];
+  for (const q of data.symbols[0].entities[0].points) {
+    const m = world(p0, q), want = [1000 - m[1], 1000 + m[0]], got = world(p1, q);
+    assert.ok(near(got[0], want[0], 0.01) && near(got[1], want[1], 0.01), `${got} ${want}`);
+  }
+  assert.deepEqual(piecesBounds(planSymbolBlocks(data)), [1000, 500, 1200, 1100]);
+});
+
+test('model changed: only the changed pieces are drawn again, edits made by hand stay', () => {
+  const P = (name, x, y, o = {}) => ({ type: 'block', name, at: [x, y], rotation: 0, scale: [1, 1], layer: 'A-FURN', ...o });
+  const live = (list) => list.map((p, i) => ({ ...p, scale: [...p.scale, 1], handle: `H${i}` }));
+  const before = [P('CHAIR', 0, 0), P('CHAIR', 1000, 0), P('CHAIR', 2000, 0), P('DESK', 0, 3000), P('SOFA', 5000, 5000), P('LAMP', 9000, 9000)];
+  // nothing changed in the model or the drawing
+  const none = symbolUpdate({ before, live: live(before), now: before });
+  assert.deepEqual([none.insert.length, none.erase.length, none.keep.length, none.changes.same], [0, 0, 6, 6]);
+  // the model: one chair moved, the desk turned, the sofa exchanged, the lamp gone, a plant new
+  const now = [P('CHAIR', 0, 0), P('CHAIR', 1000, 0), P('CHAIR', 2500, 0), P('DESK', 0, 3000, { rotation: 90 }), P('BENCH', 5010, 5000), P('PLANT', 7000, 0)];
+  const u = symbolUpdate({ before, live: live(before), now });
+  assert.deepEqual(u.erase.sort(), ['H2', 'H3', 'H4', 'H5']);
+  assert.deepEqual(u.insert.map((i) => i.name).sort(), ['BENCH', 'CHAIR', 'DESK', 'PLANT']);
+  assert.deepEqual(u.changes.moved.map((m) => [m.name, m.from, m.to, m.turn]), [['CHAIR', [2000, 0], [2500, 0], undefined], ['DESK', [0, 3000], [0, 3000], [0, 90]]]);
+  assert.deepEqual([u.changes.swapped[0].from, u.changes.swapped[0].to, u.changes.added[0].name, u.changes.removed[0].name], ['SOFA', 'BENCH', 'PLANT', 'LAMP']);
+  // by hand in the drawing: chair 0 moved, chair 1 erased, a copy of the desk, chair 2 moved (and the model moves it too)
+  const drawn = live([P('CHAIR', 300, 200), P('CHAIR', 2000, 90), P('DESK', 0, 3000), P('SOFA', 5000, 5000), P('LAMP', 9000, 9000), P('DESK', 8000, 3000)]);
+  const h = symbolUpdate({ before, live: drawn, now: now.map((p) => (p.name === 'DESK' ? P('DESK', 0, 3000) : p)) });
+  assert.deepEqual(h.hand.moved, [{ name: 'CHAIR', from: [0, 0], to: [300, 200] }]);
+  assert.deepEqual(h.hand.erased, [{ name: 'CHAIR', at: [1000, 0] }]);
+  assert.deepEqual(h.hand.added, [{ name: 'DESK', at: [8000, 3000] }]);
+  assert.deepEqual(h.hand.overridden, [{ name: 'CHAIR', at: [2000, 90] }]);
+  assert.ok(h.keep.includes('H0') && h.keep.includes('H5') && h.erase.includes('H1') && !h.insert.some((i) => i.at[0] === 1000));
+  // the model again
+  const d = symbolUpdate({ before, live: drawn, now: before, hand: 'discard' });
+  assert.deepEqual([d.insert.length, d.erase.length], [3, 3]);
+  // pieces drawn by a version that kept no record: the drawing stands for it
+  const o = symbolUpdate({ before: null, live: live(before), now });
+  assert.deepEqual([o.insert.length, o.erase.length, o.keep.length], [4, 4, 2]);
+  // a piece the user had already copied to the place the model now has it: not drawn twice
+  const c = symbolUpdate({ before: [P('CHAIR', 0, 0)], live: live([P('CHAIR', 0, 0), P('CHAIR', 700, 0)]), now: [P('CHAIR', 0, 0), P('CHAIR', 700, 0)] });
+  assert.deepEqual([c.insert.length, c.erase.length, c.hand.added.length], [0, 0, 0]);
+  assert.equal(alreadyThere(live(before), now), 2);
+  assert.deepEqual(unpackPieces(JSON.parse(JSON.stringify(packPieces(now)))), now.map(({ type, ...p }) => p));
+  assert.equal(viewId('insert_plan_symbols', { prefix: 'SU-', name: 'Tầng 2' }), 'insert_plan_symbols:name=Tầng 2');
+  assert.equal(viewId('insert_plan_symbols', { prefix: 'A-' }), 'insert_plan_symbols:prefix=A-');
+  assert.equal(viewId('draw_structure_plan', { floor: 2, prefix: 'B2.' }), 'draw_structure_plan:floor=2');
+});
+
+test('furniture schedule: kinds, codes that stay, sizes, comparison with a bill', () => {
+  const I = (name, o = {}) => ({ name, layer: 'A-FURN', rotation: 0, scale: [1, 1, 1], ...o });
+  const descriptions = new Map(Object.entries({ 'SU-DESK': 'FN-05 Work desk 1400x700x750', 'SU-CHAIR': 'Ghế xoay 600x600x900', 'SU-CHAIR_2': 'Ghế xoay 604x598x900', 'SU-ITEM_300X300X400': '300x300x400', 'SU-CAB': 'FN-05 Cabinet 800x400x2000', 'SU-WC': 'Bồn cầu 700x380x750' }));
+  const inserts = [I('SU-DESK'), I('SU-DESK', { rotation: 90 }), ...Array.from({ length: 5 }, () => I('SU-CHAIR')), I('SU-CHAIR_2'), I('SU-ITEM_300X300X400'), I('SU-CAB', { layer: 'A-FLOR-CASE' }), I('SU-WC', { layer: 'A-FLOR-FIXT', scale: [1, -1, 1] }),
+    I('MY_PLANT', { bounds: { min: [0, 0], max: [500, 400] } }), I('SU-DESK', { scale: [2, 1, 1] }), I('MCP_NT_FN-09', { attributes: { MA: 'FN-09', TEN: 'Giường đôi', KICH_THUOC: '1800x2000x1000' } })];
+  const s = furnitureSchedule({ inserts, descriptions });
+  const by = (d) => s.rows.find((r) => r.description === d);
+  // near-equal chairs are one row; a stretched desk is another kind; one code on two kinds is divided
+  assert.deepEqual([by('Ghế xoay').qty, by('Ghế xoay').blocks.length, by('Ghế xoay').code], [6, 2, 'FN-01']);
+  assert.deepEqual(s.rows.filter((r) => r.description === 'Work desk').map((r) => [r.code, r.size, r.qty]).sort(), [['FN-05.1', '1400x700x750', 2], ['FN-05.2', '2800x700x750', 1]]);
+  assert.deepEqual([by('Cabinet').code, by('Bồn cầu').code, by('Giường đôi').code, by('Giường đôi').size, by('MY PLANT').size], ['FN-05.3', 'SN-01', 'FN-09', '1800x2000x1000', '500x400']);
+  assert.ok(s.warnings.some((w) => /1 kinds \(1 pieces\) have no name/.test(w)));
+  assert.equal(new Set(s.rows.map((r) => r.code)).size, s.rows.length);
+  // made again with other counts and a new kind: the old codes stay, the new kind gets a free number
+  const t = furnitureSchedule({ inserts: [...inserts.slice(3), I('NEW_KIND'), I('NEW_KIND')], descriptions, before: s.codes });
+  for (const r of t.rows) if (r.description !== 'NEW KIND') assert.equal(r.code, s.rows.find((x) => x.description === r.description && x.size === r.size).code);
+  assert.ok(!s.rows.some((r) => r.code === t.rows.find((x) => x.description === 'NEW KIND').code));
+  // names and codes given
+  const g = furnitureSchedule({ inserts, descriptions, names: { 'SU-ITEM_300X300X400': 'Đôn gỗ' }, codes: { 'Ghế xoay': 'FN-20' }, before: s.codes });
+  assert.ok(g.rows.some((r) => r.description === 'Đôn gỗ' && r.named) && g.rows.find((r) => r.description === 'Ghế xoay').code === 'FN-20');
+  assert.throws(() => furnitureSchedule({ inserts, descriptions, codes: { 'SU-CHAIR': 'chair' } }), /not a code/);
+  // against a bill: by code, by the base code together, by name without accents, by part of a name
+  const csv = '\ufeffMã;Tên;ĐVT;Số lượng;Đơn giá\r\nFN-01;Ghế;cái;6;1.200.000\r\nFN-05;Bàn tủ;cái;5;2\r\n;Bon cau;cái;1;3\r\n;giường đôi gỗ sồi;cái;2;9\r\n;Bàn trà;cái;1;4\r\n;Tổng cộng;;15;\r\n';
+  const c = compareSchedule(s.rows, { csv });
+  const row = (d) => c.rows.find((r) => r.description.includes(d));
+  assert.deepEqual([row('Ghế').ok, row('Work desk').ours, row('Work desk').theirs, row('Work desk').ok, row('Bồn cầu').matched_by, row('Giường').difference], [true, 4, 5, false, 'name', -1]);
+  assert.deepEqual(c.only_there.map((r) => r.name), ['Bàn trà']);
+  assert.deepEqual(c.only_here.map((r) => r.description).sort(), ['Chưa đặt tên trong mô hình', 'MY PLANT']);
+  assert.equal(compareSchedule(s.rows, { rows: [{ code: 'FN-01', qty: 6 }] }).agree, 1);
+  // the other bill numbered its rows itself: its FN-01 is the wardrobe, found by name
+  const x = compareSchedule(s.rows, { rows: [{ code: 'FN-01', name: 'Cabinet', qty: 1 }] });
+  assert.deepEqual([x.rows[0].description, x.rows[0].difference], ['Cabinet', 0]);
+  assert.throws(() => compareSchedule(s.rows, { rows: [] }), /no row with a code/);
+  // tags: one per piece, none over another
+  const pieces = Array.from({ length: 12 }, (_, i) => ({ insert: { bounds: { min: [i * 650, 0], max: [i * 650 + 600, 600] } }, code: `FN-${10 + i}` }));
+  const P = pieceTags(pieces, 50), tags = P.entities;
+  assert.deepEqual([tags.filter((e) => e.box).length, P.tags, P.left_out], [12, 12, {}]);
+  const own = tags.filter((e) => e.box);
+  for (const [i, a] of own.entries()) for (const b of own.slice(i + 1)) assert.ok(!(a.box[0] < b.box[2] - 1 && b.box[0] < a.box[2] - 1 && a.box[1] < b.box[3] - 1 && b.box[1] < a.box[3] - 1), 'tags apart');
+  // six chairs of one table share a tag, two apart keep theirs; no tag on a text; nothing where there is no room
+  const chair = (x, y, code = 'FN-02') => ({ insert: { bounds: { min: [x, y], max: [x + 500, y + 500] } }, code });
+  const text = [600, 500, 3000, 900];
+  const G = pieceTags([...[0, 700, 1400].flatMap((x) => [chair(x, 0), chair(x, 1500)]), chair(9000, 0), chair(9000, 5000)], 50, { hard: [text] });
+  assert.deepEqual([G.tags, G.together, G.entities.filter((e) => e.box).map((e) => e.attributes?.MA ?? e.attrs?.MA).sort()], [3, 6, ['FN-02', 'FN-02', 'FN-02 x6']]);
+  for (const e of G.entities.filter((x) => x.box)) assert.ok(!(e.box[0] < text[2] && text[0] < e.box[2] && e.box[1] < text[3] && text[1] < e.box[3]), 'off the text');
+  assert.deepEqual(pieceTags([chair(0, 0)], 50, { hard: [[-9000, -9000, 9000, 9000]] }).left_out, { 'FN-02': 1 });
+  assert.deepEqual(['A-FURN', 'a-furn-join', 'A-FURN-FREE', 'A-FLOR-FIXT', 'I-FURN', 'A-EQPM-FIXD', 'A-FURNACE', 'E-LITE'].map(furnitureGroup), ['FN', 'JN', 'FN', 'SN', 'FN', 'EQ', null, null]);
+  const T = scheduleTable(s.rows, s.total);
+  assert.equal(T.drawn.at(-1)[5], inserts.length);
+  const sh = scheduleSheet(s.rows).rows;
+  assert.equal(sh.at(-1)[4].f, `SUM(E5:E${4 + s.rows.length})`);
+});
+
+test('cable trays: network, supports, conduit, wires and data cables measured by hand', () => {
+  const D = trayDesign({
+    trays: [{ system: 'power', path: [[0, 0], [20000, 0], [20000, 8000]] }, { system: 'power', path: [[10000, 0], [10000, 6000]] }, { system: 'data', path: [[0, 1000], [9000, 1000]] }],
+    boards: [{ id: 'TĐ', system: 'power', at: [-100, 0], top: 2000 }, { id: 'RACK', system: 'data', at: [0, 1000], top: 2000 }],
+    circuits: [{ id: 'S1', kind: 'socket', points: [[2000, -3000], [4000, -3000]] }, { id: 'L1', kind: 'light', points: [[7000, 3000]] }, { id: 'D1', kind: 'data', points: [{ at: [3000, 4000], cables: 2 }, [5000, 4000]] }],
+    options: { ceiling: 2700, slab: 3300 },
+  });
+  assert.deepEqual(D.fittings.map((f) => f.kind).sort(), ['elbow', 'tee']);
+  assert.equal(D.caps.length, 3);
+  assert.deepEqual(D.trays.map((t) => [t.length, t.level]), [[28000, 2950], [6000, 2950], [9000, 2950]]);
+  // 20 m: 300 from each end, 19.4 m in 13 spaces -> 14; 8 m -> 6; 6 m -> 5; 9 m -> 7
+  assert.deepEqual(D.trays.map((t) => t.supports.length), [20, 5, 7]);
+  assert.deepEqual(supportsAlong(500, 1500, 300), [250]);
+  for (const L of [700, 1500, 2100, 2101, 6400]) {
+    const s = supportsAlong(L, 1500, 300);
+    assert.ok(s.slice(1).every((v, i) => v - s[i] <= 1500 + 1e-6) && s[0] <= 300 + 50 && L - s.at(-1) <= 300 + 50, `${L}: ${s}`);
+  }
+  const run = (id) => D.runs.find((r) => r.id === id);
+  // S1: 1.5 board + 0.1 to the tray + 0.95 up + 2 along + 3 out + 2 on + 2 x 2.55 down + 2 x 0.2
+  assert.ok(near(run('S1').length, 1500 + 100 + 950 + 2000 + 5000 + 5100 + 400, 0.5), run('S1').length);
+  // L1 comes off the branch (3 m away on both trays: the one listed nearest), by the tee: 10 + 3 along, or 7 along
+  assert.ok([13000, 7000].some((v) => near(run('L1').along, v, 1)), run('L1').along);
+  // D1: two cables to the first outlet, one to the second: each 3 + 0.95 + 3 + way + 2.55 + 0.3
+  assert.ok(near(run('D1').length, 2 * (3000 + 950 + 3000 + 3000 + 2550 + 300) + (3000 + 950 + 3000 + 5000 + 2550 + 300), 0.5), run('D1').length);
+  assert.deepEqual(run('D1').edges.map((e) => e.cables), [3, 1]);
+  assert.deepEqual(run('D1').edges.map((e) => e.D), [25, 20]);
+  const Q = trayQuantities(D).rows, q = (re) => Q.find((r) => !r.head && re.test(r.item));
+  assert.deepEqual([q(/^Máng cáp 100x100/).q, q(/^Máng cáp 100x100/).order], [35, 15]);
+  assert.deepEqual([q(/^Ty ren/).q, q(/^Ty ren/).order], [25.6, 10]); // 64 rods of 0.4 m, 7 from a bar
+  assert.equal(q(/^Tắc kê/).q, 64);
+  assert.deepEqual([q(/^Dây 1x2.5 mm², pha L/).q, q(/^Dây 1x2.5 mm², tiếp địa/).q], [15.1, 15.1]);
+  assert.deepEqual([q(/^Nhân mạng/).q, q(/patch panel/).q, q(/^Cáp Cat6/).order_unit], [3, 1, 'thùng 305 m']);
+  assert.ok(D.assumed.some((a) => /Cao độ đáy máng/.test(a.item)) && !D.assumed.some((a) => /Cao độ trần giả/.test(a.item)));
+  // the workbook orders the same as the bill
+  const sheet = traySheet({ rows: Q }).rows.slice(4);
+  Q.forEach((r, i) => {
+    if (r.head || r.waste === null) return;
+    const [, , , net, waste, pack] = sheet[i].map((c) => c?.v);
+    assert.equal(Math.ceil(Math.round((net * (1 + waste)) / pack * 1e6) / 1e6), r.order, r.item);
+  });
+  assert.equal(circuitTable(D).rows.length, 4);
+  assert.ok(trayTable({ rows: Q }).rows.every((r) => r.length === 8));
+});
+
+test('cable trays: long lists divided, warnings, sizes by fill, errors', () => {
+  const many = Array.from({ length: 30 }, (_, i) => [1000 + i * 600, 3000]);
+  const D = trayDesign({ trays: [{ system: 'power', path: [[0, 0], [20000, 0]] }], circuits: [{ id: 'S', points: many }] });
+  assert.deepEqual(D.runs.map((r) => [r.id, r.points.length]), [['S.1', 8], ['S.2', 8], ['S.3', 8], ['S.4', 6]]);
+  assert.equal(new Set(D.runs.flatMap((r) => r.points.map((p) => p.at.join()))).size, 30);
+  assert.ok(D.assumed.some((a) => a.item === 'S: số điểm mỗi mạch' && a.value === 8));
+  assert.equal(D.boards[0].at[0], 0);
+  // the conduits lie square to the tray, also for a building at an angle
+  const t = 0.5, R = ([x, y]) => [x * Math.cos(t) - y * Math.sin(t), x * Math.sin(t) + y * Math.cos(t)];
+  const T = trayDesign({ trays: [{ system: 'power', path: [R([0, 0]), R([20000, 0])] }], circuits: [{ id: 'S', points: [[3000, 2000], [5000, 4000], [9000, 1500]].map(R) }] });
+  for (const e of T.runs[0].edges) {
+    const a = ((Math.atan2(e.b[1] - e.a[1], e.b[0] - e.a[0]) - t) * 180) / Math.PI / 90;
+    assert.ok(near(a, Math.round(a), 1e-3), 'square to the tray');
+  }
+  const W = trayDesign({
+    trays: [{ id: 'P', system: 'power', path: [[0, 0], [9000, 0]], level: 2900 }, { id: 'D', system: 'data', path: [[0, 250], [9000, 250]], level: 2900, width: 50, height: 50 }, { id: 'X', system: 'data', path: [[4000, -2000], [4000, 250]], level: 2900 }, { id: 'LOW', system: 'power', path: [[0, 9000], [3000, 9000]], level: 2500 }],
+    circuits: [{ id: 'D1', kind: 'data', points: Array.from({ length: 40 }, (_, i) => [8800 - 10 * i, 3000]), max_points: 40, conduit: 20 }, { id: 'A', points: [[2000, 8000]] }],
+  });
+  const has = (re) => assert.ok(W.warnings.some((w) => re.test(w)), `${re}: ${W.warnings.join(' / ')}`);
+  has(/P và X giao nhau cùng cao độ/);
+  has(/P và máng điện nhẹ D chạy song song cách nhau 175 mm/);
+  has(/máng D 50x50 lấp đầy/);
+  has(/LOW đáy \+2500 thấp hơn trần giả/);
+  has(/D1: dây chiếm quá 40%/);
+  has(/A: máng LOW chưa nối với tủ/);
+  // three trays that end at one place: a tee; two branches at one place, one from each side: a cross; no caps there
+  const Y = trayDesign({ trays: [{ path: [[0, 0], [5000, 0]] }, { path: [[5000, 0], [9000, 0]] }, { path: [[5000, 4000], [5000, 0]] }], circuits: [{ id: 'A', points: [[6000, 3900]] }] });
+  assert.deepEqual([Y.fittings.map((f) => f.kind), Y.caps.length, Y.warnings.length], [['tee'], 2, 0]);
+  const Z = trayDesign({ trays: [{ path: [[0, 0], [9000, 0]], width: 200 }, { path: [[5000, 0], [5000, 4000]] }, { path: [[5000, -4000], [5000, 0]] }] });
+  assert.deepEqual(Z.fittings.map((f) => f.kind), ['cross']);
+  assert.ok(trayQuantities(Z).rows.some((r) => r.item === 'Thập 200x100 - 100x100'));
+  // heights that were not given agree with those that were
+  assert.deepEqual([trayDesign({ trays: [{ path: [[0, 0], [9000, 0]], level: 3600 }] }).options.slab, trayDesign({ trays: [{ path: [[0, 0], [9000, 0]] }], options: { slab: 2900 } }).options.ceiling], [3950, 2300]);
+  assert.throws(() => trayDesign({ trays: [{ path: [[0, 0], [9000, 0]], level: 3600 }], options: { slab: 3500 } }), /not under the slab/);
+  assert.ok(trayDesign({ trays: [{ path: [[0, 0], [9000, 0]] }], circuits: [{ points: [[1000, 1000], [1000, 60000]] }] }).warnings.some((w) => /hơn 20 m/.test(w)));
+  // two trays of one system over each other do not join
+  const O = trayDesign({ trays: [{ system: 'power', path: [[0, 0], [9000, 0]], level: 2900 }, { system: 'power', path: [[4000, -2000], [4000, 2000]], level: 3050 }] });
+  assert.equal(O.fittings.length, 0);
+  assert.equal(trayDesign({ trays: [{ path: [[0, 0], [9000, 0]] }, { path: [[4000, -2000], [4000, 2000]] }] }).fittings[0].kind, 'cross');
+  assert.equal(trayDesign({ trays: [{ path: [[0, 0], [9000, 0]], width: 200 }, { path: [[9000, 0], [12000, 0]] }] }).fittings[0].kind, 'reducer');
+  for (const [spec, re] of [
+    [{ trays: [] }, /at least one/], [{ trays: [{ path: [[0, 0]] }] }, /two or more points/], [{ trays: [{ system: 'gas', path: [[0, 0], [1, 0]] }] }, /"power" or "data"/],
+    [{ trays: [{ path: [[0, 0], [9000, 0]] }], circuits: [{ kind: 'data', points: [[0, 0]] }] }, /no data tray/],
+    [{ trays: [{ path: [[0, 0], [9000, 0]] }], circuits: [{ points: [[0, 0]], cable: '3x3' }] }, /sections are/],
+    [{ trays: [{ path: [[0, 0], [9000, 0]] }], options: { spacing: 3 } }, /unknown "spacing"/],
+  ]) assert.throws(() => trayDesign(spec), re);
+  assert.deepEqual([readCable('3x1x2,5').size, readCable('Cat6').cores, readCable('CXV 4x16').guessed], [2.5, 0, true]);
+});
+
+test('cable trays: two boards with trays of their own, a point beside the tray of the other board', () => {
+  const D = trayDesign({
+    trays: [{ id: 'A', system: 'power', path: [[0, 0], [10000, 0]] }, { id: 'B', system: 'power', path: [[11000, 0], [20000, 0]] }],
+    boards: [{ id: 'DB-1', system: 'power', at: [0, 0] }, { id: 'DB-2', system: 'power', at: [20000, 0] }],
+    circuits: [{ id: 'S', board: 'DB-1', points: [[9000, 1500], [12000, 1500]] }, { id: 'T', board: 'DB-2', points: [[15000, 1500]] }],
+  });
+  assert.deepEqual(D.runs.map((r) => r.tray.id), ['A', 'B']);
+  assert.ok(!D.warnings.some((w) => /chưa nối với tủ/.test(w)), D.warnings.join('; '));
+  const one = trayDesign({
+    trays: [{ id: 'A', system: 'power', path: [[0, 0], [10000, 0]] }, { id: 'B', system: 'power', path: [[11000, 0], [20000, 0]] }],
+    boards: [{ id: 'DB-1', system: 'power', at: [0, 0] }, { id: 'DB-2', system: 'power', at: [20000, 0] }],
+    circuits: [{ id: 'S', board: 'DB-1', points: [[12000, 1500]] }],
+  });
+  assert.equal(one.runs[0].tray.id, 'A');
+  assert.ok(Math.abs(one.runs[0].along - 10000) < 1);
+});
+test('cable tray plan: trays open where they join, standard layers, labels, legend', () => {
+  const D = trayDesign({
+    trays: [{ system: 'power', path: [[0, 0], [20000, 0]], width: 200 }, { system: 'power', path: [[10000, 0], [10000, 6000]] }, { system: 'data', path: [[0, 3000], [9000, 3000]] }],
+    circuits: [{ id: 'L1', kind: 'light', points: [[3000, 2000], [6000, 2000]] }, { id: 'D1', kind: 'data', points: [[3000, 5000]] }],
+  });
+  const p = trayPlan(D, { scale: 100, legendAt: [30000, 0], symbols: true });
+  const names = new Set(layerSpecs('vi').map((l) => l.name));
+  assert.ok(p.entities.every((e) => names.has(e.layer)), 'standard layers only');
+  const tray = p.entities.filter((e) => e.type === 'line' && e.layer === ROLE.tray && e.from[0] < 25000);
+  // the side of the main tray towards the branch has a gap as wide as the branch
+  const top = tray.filter((e) => near(e.from[1], 100, 0.5) && near(e.to[1], 100, 0.5)).map((e) => [e.from[0], e.to[0]].sort((a, b) => a - b)).sort((a, b) => a[0] - b[0]);
+  assert.equal(top.length, 2);
+  assert.ok(near(top[0][1], 9950, 1) && near(top[1][0], 10050, 1), JSON.stringify(top));
+  assert.equal(tray.filter((e) => near(e.from[1], -100, 0.5) && near(e.to[1], -100, 0.5)).length, 1);
+  // the branch starts at the side of the main tray
+  assert.ok(tray.filter((e) => near(e.from[0], 9950, 1) && near(e.to[0], 9950, 1)).every((e) => Math.min(e.from[1], e.to[1]) > 99));
+  const texts = p.entities.filter((e) => e.type === 'text').map((e) => e.text);
+  assert.ok(texts.some((t) => /^MÁNG CÁP ĐIỆN 200x100, ĐÁY \+2950/.test(t)) && texts.some((t) => /^L1: 3x1x1.5 D20/.test(t)) && texts.some((t) => /^D1: 1xCat6 D20/.test(t)));
+  assert.ok(texts.includes('KÝ HIỆU MÁNG CÁP, ỐNG LUỒN') && p.legendBottom < 0);
+  assert.ok(['Đèn', 'Ổ mạng', 'Tủ điện', 'Tủ mạng (rack)'].every((w) => texts.includes(w)) && !texts.includes('Ổ cắm'));
+  // symbols beside a wall face the room; one with its own turn keeps it
+  const S = trayDesign({ trays: [{ path: [[0, 1000], [9000, 1000]] }], circuits: [{ id: 'S', points: [[200, 3000], [8800, 3000], [4000, 200], { at: [8800, 2000], rotation: 45 }, [4000, 4000]] }] });
+  turnFromWalls(S, [{ a: [0, 0], b: [0, 6000], t: 200 }, { a: [9000, 0], b: [9000, 6000], t: 200 }, { a: [0, 0], b: [9000, 0], t: 200 }]);
+  const turn = (x, y) => trayPlan(S, { symbols: true }).entities.find((e) => e.type === 'block' && near(e.at[0], x, 1) && near(e.at[1], y, 1))?.rotation ?? 0;
+  assert.deepEqual([turn(200, 3000), Math.abs(turn(8800, 3000)), turn(4000, 200), turn(8800, 2000), turn(4000, 4000)], [0, 180, 90, 45, 0]);
+  // the name of a tray stands between two walls when it fits there
+  const N = trayDesign({ trays: [{ system: 'data', level: 2950, path: [[600, 0], [11585, 0]] }], circuits: [{ id: 'M', kind: 'data', points: [[4000, 2000]] }] });
+  const walls = [[0, -4000, 200, 4000], [6060, -4000, 6150, 4000], [12010, -4000, 12120, 4000]];
+  const nm = trayPlan(N, { hard: walls }).entities.find((e) => e.type === 'text' && /MÁNG CÁP/.test(e.text));
+  const half = measured(nm.text, nm.height) / 2;
+  assert.ok(walls.every((w) => nm.at[0] + half < w[0] || nm.at[0] - half > w[2]), `${nm.at[0] - half} to ${nm.at[0] + half}`);
+  const en = trayDesign({ trays: [{ path: [[0, 0], [9000, 0]] }], circuits: [{ id: 'S', points: [[1000, 1000]] }], lang: 'en' });
+  const all = JSON.stringify([trayPlan(en, { legendAt: [0, 0] }).entities, trayQuantities(en), trayTable(trayQuantities(en), 'en'), circuitTable(en), trayNotes(en), en.assumed]);
+  assert.ok(!/[ăâđêôơưĂÂĐÊÔƠƯạảấầẩậắặẹẻếềểệịọốồổộớờởợụủứừửựỳỹ]/.test(all), all.match(/.{20}[ăâđêôơưĂÂĐÊÔƠƯạảấầẩậắặẹẻếềểệịọốồổộớờởợụủứừửựỳỹ].{20}/)?.[0]);
+});
 
 test('hull of a square with an inner point', () => {
   const h = hull([[0, 0], [2, 0], [2, 2], [0, 2], [1, 1]]);
@@ -349,7 +682,7 @@ test('assumptions: every default the engines apply is reported, nothing that was
   const items = (a) => a.map((x) => x.item);
   const plan = planAssumptions({ walls: [{ id: 'W1', points: [[0, 0], [4000, 0]] }, { points: [[0, 0], [0, 3000]], thickness: 100, material: 'concrete' }], openings: [{ wall: 0, at: [2000, 0], tag: 'D1' }] });
   assert.deepEqual(plan, [
-    { item: 'walls.thickness', value: 200, note: 'W1' }, { item: 'walls.material', value: 'brick', note: 'W1' },
+    { item: 'walls.thickness (outer walls)', value: 200, note: 'W1; wall_thickness / partition_thickness or a thickness per wall to change' }, { item: 'walls.material', value: 'brick', note: 'W1' },
     { item: 'openings.width', value: 900, note: 'D1' },
   ]);
   // BOX gives ground, top, the window sill/head and the roof pitch/overhang: floor, slab and the roof thickness are assumed
@@ -693,8 +1026,10 @@ test('geometry: hip roofs, curved walls as chords, L and spiral stairs', async (
   noNaN(buildSection(hip, { from: [-1000, 1500], to: [10000, 1500], at: [0, 0], scale: 100 }).entities);
   assert.throws(() => buildElevation({ ...box, roofs: [{ type: 'dome' }] }, { side: 'bottom' }), /gable, hip or flat/);
   // its area: the plan to the outer wall faces with the overhang (10.2 x 7.2 m) over cos 30°; four hips and the ridge
-  const rf = floorSurfaces({ spec: hip, rooms: {}, finishes: {} }).faces.find((f) => f.kind === 'roof_pitched');
-  assert.ok(near(rf.measured, (10.2 * 7.2) / Math.cos(Math.PI / 6), 1e-3) && near(rf.ridge_m, 3, 1e-6) && rf.hips_m > 4 * 3.5 * Math.SQRT2, JSON.stringify([rf.measured, rf.ridge_m, rf.hips_m]));
+  const hf = floorSurfaces({ spec: hip, rooms: {}, finishes: {} }).faces;
+  const slope = hf.filter((f) => f.kind === 'roof_pitched').reduce((t, f) => t + f.measured, 0);
+  const line = (code) => hf.filter((f) => f.kind === 'roof_line' && f.code === code).reduce((t, f) => t + f.measured, 0);
+  assert.ok(near(slope, (10.2 * 7.2) / Math.cos(Math.PI / 6), 1e-3) && near(line('RIDGE'), 3, 1e-6) && near(line('HIP'), 4 * Math.hypot(3.6 * Math.SQRT2, 3.6 * Math.tan(Math.PI / 6)), 1e-4), JSON.stringify([slope, line('RIDGE'), line('HIP')]));
   // ---- a quarter circle of radius 3 m: chords within 5 mm of the arc, their length within 0.1% of it
   const pts = [[3000, 0], ...arcPoints([3000, 0], [0, 3000], Math.tan(Math.PI / 8))];
   assert.ok(pts.length >= 5 && pts.every((p) => near(Math.hypot(p[0], p[1]), 3000, 1e-6)));
@@ -733,6 +1068,511 @@ test('geometry: hip roofs, curved walls as chords, L and spiral stairs', async (
   const fl = of('floor')[0];
   assert.ok(near(fl.measured, 8.8 * 5.8 - 2.08 - 1 - 1.82 - Math.PI * 0.81, 1e-6), `floor ${fl.measured}`);
   assert.equal(of('ceiling')[0].deductions.length, 4);
+});
+
+test('walls: outer walls and partitions by their place, their default thickness; the completeness of a set', async () => {
+  const { wallRoles, buildWalls, planAssumptions } = await import('../src/plan.mjs');
+  const { presentationCheck } = await import('../src/presentation.mjs');
+  // an L-shaped house, three partitions (one with a door gap between its two pieces), a free-standing wall outside
+  const spec = { walls: [{ id: 'O', points: [[0, 0], [10000, 0], [10000, 6000], [6000, 6000], [6000, 10000], [0, 10000]], closed: true },
+    { id: 'P1', points: [[5000, 0], [5000, 6000]] }, { id: 'P2', points: [[0, 6000], [6000, 6000]] }, { id: 'P3', points: [[2500, 6000], [2500, 10000]] }, { id: 'F', points: [[12000, 0], [12000, 3000]] }] };
+  assert.deepEqual(wallRoles(spec), ['outer', 'partition', 'partition', 'partition', 'outer']);
+  assert.deepEqual(buildWalls(spec).map((w) => w.t), [200, 100, 100, 100, 200]);
+  // wall_thickness alone keeps its meaning (every wall); with partition_thickness both
+  assert.deepEqual(buildWalls({ ...spec, wall_thickness: 220 }).map((w) => w.t), [220, 220, 220, 220, 220]);
+  assert.deepEqual(buildWalls({ ...spec, wall_thickness: 220, partition_thickness: 110 }).map((w) => w.t), [220, 110, 110, 110, 220]);
+  // a thickness given is kept; the assumptions name both kinds
+  assert.equal(buildWalls({ ...spec, walls: spec.walls.map((w, i) => (i === 1 ? { ...w, thickness: 200 } : w)) })[1].t, 200);
+  const as = planAssumptions(spec).filter((a) => /thickness/.test(a.item));
+  assert.deepEqual(as.map((a) => [a.item, a.value, a.note.split(';')[0]]), [['walls.thickness (outer walls)', 200, 'O, F'], ['walls.thickness (partitions between rooms)', 100, 'P1, P2, P3']]);
+  // the walls of the sample town house: the outline outer, the rooms' walls partitions, as the plan gives them
+  for (const f of floorsOf(TOWN)) {
+    const roles = wallRoles(f.spec);
+    (f.spec.walls || []).forEach((w, i) => w.thickness && assert.equal(roles[i] === 'outer' ? 200 : 100, w.thickness, `${f.name} ${w.id}`));
+  }
+  // a lightwell inside the house, a balcony closed by a low wall drawn as a wall: the walls around them are outer walls
+  const lw = { walls: [{ id: 'O', points: [[0, 0], [8000, 0], [8000, 12000], [0, 12000]], closed: true }, { id: 'L', points: [[3000, 5000], [5000, 5000], [5000, 7000], [3000, 7000]], closed: true },
+    { id: 'B', points: [[0, 10000], [8000, 10000]] }, { id: 'P', points: [[0, 3000], [3000, 3000]] }],
+  rooms: [{ name: 'GIẾNG TRỜI', at: [4000, 6000] }, { name: 'BAN CÔNG', at: [4000, 11000] }, { name: 'PHÒNG KHÁCH', at: [1500, 1500] }, { name: 'BẾP', at: [1500, 6000] }] };
+  assert.deepEqual(wallRoles(lw), ['outer', 'outer', 'outer', 'partition']);
+
+  // a house inside a closed fence, a U open on one side, a stair tower inside the roof parapet: their outer walls are
+  // outer (the regions between them and the fence or parapet are outside); a door gap left in the front wall: rays
+  const box = (id, x0, y0, x1, y1) => ({ id, points: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], closed: true });
+  assert.deepEqual(wallRoles({ walls: [box('RAO', -3000, -3000, 13000, 11000), { id: 'S', points: [[0, 0], [10000, 0]] }, { id: 'E', points: [[10000, 0], [10000, 8000]] }, { id: 'N', points: [[10000, 8000], [0, 8000]] }, { id: 'W', points: [[0, 8000], [0, 0]] }, { id: 'P', points: [[5000, 0], [5000, 8000]] }],
+    rooms: [{ name: 'PHÒNG KHÁCH', at: [2500, 4000] }, { name: 'BẾP', at: [7500, 4000] }] }), ['outer', 'outer', 'outer', 'outer', 'outer', 'partition']);
+  assert.deepEqual(wallRoles({ walls: [{ id: 'O', points: [[0, 10000], [0, 0], [12000, 0], [12000, 10000], [8000, 10000], [8000, 4000], [4000, 4000], [4000, 10000], [0, 10000]] }, { id: 'P1', points: [[4000, 0], [4000, 4000]] }, { id: 'P2', points: [[8000, 0], [8000, 4000]] }],
+    rooms: [{ name: 'A', at: [2000, 5000] }, { name: 'B', at: [6000, 2000] }, { name: 'C', at: [10000, 5000] }] }), ['outer', 'partition', 'partition']);
+  assert.deepEqual(wallRoles({ walls: [box('TC', 0, 0, 5000, 15000), { id: 'T1', points: [[0, 6000], [3000, 6000]] }, { id: 'T2', points: [[3000, 6000], [3000, 10000]] }, { id: 'T3', points: [[3000, 10000], [0, 10000]] }], rooms: [{ name: 'CẦU THANG', at: [1500, 8000] }] }), ['outer', 'outer', 'outer', 'outer']);
+  assert.deepEqual(wallRoles({ walls: [{ points: [[0, 0], [4000, 0]] }, { points: [[5000, 0], [10000, 0]] }, { points: [[10000, 0], [10000, 8000], [0, 8000], [0, 0]] }, { points: [[5000, 0], [5000, 8000]] }],
+    rooms: [{ name: 'KHÁCH', at: [2500, 4000] }, { name: 'NGỦ', at: [7500, 4000] }] }), ['outer', 'outer', 'outer', 'partition']);
+  // a lightwell typed in decomposed Unicode; a null thickness is no thickness; bad points are left to buildWalls
+  assert.deepEqual(wallRoles({ walls: [box('O', 0, 0, 5000, 15000), box('L', 0, 6000, 2000, 8000), { points: [[0, 4000], [5000, 4000]] }], rooms: [{ name: 'GIẾNG TRỜI'.normalize('NFD'), at: [1000, 7000] }, { name: 'KHÁCH', at: [2500, 2000] }, { name: 'BẾP', at: [3500, 10000] }] }), ['outer', 'outer', 'partition']);
+  assert.deepEqual(buildWalls({ ...spec, walls: spec.walls.map((w, i) => (i === 1 ? { ...w, thickness: null } : w)) }).map((w) => w.t), [200, 100, 100, 100, 200]);
+  assert.throws(() => buildWalls({ walls: [{ points: [[0, 0], null] }] }), /walls\[0\]\.points\[1\]/);
+  // walls a floor takes from the floor below keep the thickness they have there
+  const two = { floors: [{ name: 'T1', walls: [box('O', 0, 0, 5000, 15000), { id: 'R', points: [[0, 10000], [5000, 10000]] }], rooms: [{ name: 'KHÁCH', at: [2500, 5000] }, { name: 'SÂN SAU', at: [2500, 12500] }] }, { name: 'T2', rooms: [{ name: 'NGỦ', at: [2500, 5000] }, { name: 'PHÒNG ĐỌC', at: [2500, 12500] }] }] };
+  const fl = floorsOf(two);
+  assert.deepEqual(fl.map((f) => buildWalls(f.spec).map((w) => w.t)), [[200, 200], [200, 200]]);
+
+  // completeness: a bare plan is short of grids, tags, levels, a section, elevations; the openings of the top side need a chain
+  const bare = { walls: [{ points: [[0, 0], [6000, 0], [6000, 4000], [0, 4000]], closed: true }, { points: [[3000, 0], [3000, 4000]] }],
+    openings: [{ wall: 0, segment: 0, at: [1500, 0], width: 900, type: 'door' }, { wall: 0, segment: 2, at: [1500, 4000], width: 1200, type: 'window' }], rooms: [{ name: 'A', at: [1500, 2000] }, { name: 'B', at: [4500, 2000] }] };
+  const codes = presentationCheck({ plan: bare, views: [{ tool: 'draw_plan' }], layouts: [] }).items.map((i) => i.code);
+  assert.deepEqual(codes, ['grids', 'interior', 'tags', 'levels', 'north', 'noSection', 'elevations', 'sheets']);
+  // the top side has a window: draw_plan dimensions it by default; given only bottom and left, the checklist asks for it
+  const { buildPlan } = await import('../src/plan.mjs');
+  const chains = (sp) => buildPlan(sp).entities.filter((e) => e.type === 'dim_chain');
+  const top = (sp) => chains(sp).filter((e) => e.direction === 'horizontal' && e.at[1] > 4000).length;
+  assert.ok(top(bare) >= 2 && top({ ...bare, dimensions: ['bottom', 'left'] }) === 0);
+  // the right side has no opening: no chain there by default
+  assert.equal(chains(bare).filter((e) => e.direction === 'vertical' && e.at[0] > 6000).length, 0);
+  assert.deepEqual(presentationCheck({ plan: { ...bare, dimensions: ['bottom', 'left'] }, views: [{ tool: 'draw_plan' }], layouts: [] }).items.map((i) => i.code).slice(0, 2), ['grids', 'dimsSide']);
+  // the same plan made complete, drawn with its section, two elevations, the door schedule, on sheets with a list
+  const full = { ...bare, grids: { x: [0, 3000, 6000], y: [0, 4000] }, dimensions: ['bottom', 'left', 'top', 'right'], interior_dimensions: true,
+    openings: bare.openings.map((o, i) => ({ ...o, tag: i ? 'S1' : 'D1' })), levels: [{ at: [1500, 1000], value: '±0.000' }], north: { at: [8000, 3000] }, sections: [{ from: [4500, -1000], to: [4500, 5000], label: 'A' }] };
+  const views = [{ tool: 'draw_plan' }, { tool: 'draw_section', args: { mark: 'A' } }, { tool: 'draw_elevation', args: { sides: ['bottom', 'right'] } }, { tool: 'draw_door_schedule' }, { tool: 'draw_drawing_list' }];
+  const ok = presentationCheck({ plan: full, views, layouts: ['KT-01', 'KT-02', 'KT-03'], lang: 'en' });
+  assert.deepEqual(ok.items, [], JSON.stringify(ok.items));
+  // a section drawn whose cut line is not on the plan
+  assert.deepEqual(presentationCheck({ plan: { ...full, sections: [] }, views, layouts: ['KT-01'] }).items.map((i) => i.code), ['sectionMark']);
+  // a section drawn by its label; a structure set that keeps the plan without drawing it: only its sheets are asked
+  assert.deepEqual(presentationCheck({ plan: full, views: views.map((v) => (v.tool === 'draw_section' ? { ...v, args: { label: 'A' } } : v)), layouts: ['KT-01'] }).items, []);
+  assert.deepEqual(presentationCheck({ plan: bare, views: [{ tool: 'draw_structure_plan' }], layouts: [] }).items.map((i) => i.code), ['sheets']);
+});
+
+test('title blocks: the project data kept once in the drawing properties and shown by fields', async () => {
+  const { projectValues, FIELD, titleBlock } = await import('../src/standards.mjs');
+  // a first sheet: the data given is written, then shown by fields; the others as given
+  const a = projectValues({ project: 'NHÀ PHỐ', client: 'ÔNG A', title: 'MẶT BẰNG', revision: '01' }, {});
+  assert.deepEqual(a.write, { CONG_TRINH: 'NHÀ PHỐ', CHU_DAU_TU: 'ÔNG A' });
+  assert.equal(a.values.project, '%<\\AcVar CustomDP.CONG_TRINH>%');
+  assert.equal(a.values.client, FIELD.prop('CHU_DAU_TU'));
+  assert.equal(a.values.title, 'MẶT BẰNG');
+  assert.equal(a.values.revision, '01');
+  // a later sheet that gives none shows what the drawing has, without writing; one value changed is written alone
+  const have = { CONG_TRINH: 'NHÀ PHỐ', CHU_DAU_TU: 'ÔNG A' };
+  const b = projectValues({ title: 'MẶT CẮT' }, have);
+  assert.deepEqual(b.write, {});
+  assert.equal(b.values.project, FIELD.prop('CONG_TRINH'));
+  assert.equal(b.values.location, undefined);
+  assert.deepEqual(projectValues({ project: 'NHÀ PHỐ', client: 'BÀ B' }, have).write, { CHU_DAU_TU: 'BÀ B' });
+  // an empty value empties the property and leaves the cell empty, not a field of nothing
+  const c = projectValues({ client: '' }, have);
+  assert.deepEqual(c.write, { CHU_DAU_TU: '' });
+  assert.equal(c.values.client, '');
+  // fields: false, or a bridge that keeps no properties: plain values
+  assert.deepEqual(projectValues({ project: 'X', fields: false }, have), { values: { project: 'X' }, write: {} });
+  assert.deepEqual(projectValues({ project: 'X' }, null), { values: { project: 'X' }, write: {} });
+  // the attribute tags of both title blocks are the names of the properties
+  const { PROJECT_PROPS } = await import('../src/standards.mjs');
+  const tags = (style) => titleBlock({ paper: 'A3', info: {}, style }).entities[0].def.attributes.map((x) => x.tag);
+  const all = new Set([...tags('strip'), ...tags('bottom')]);
+  for (const [k, prop] of Object.entries(PROJECT_PROPS)) if (!['contractor'].includes(k)) assert.ok(all.has(prop), `${k} -> ${prop}`);
+  // the labels of the strip stay in their cells on the narrow A4 strip (45 mm): measured as plotted, narrowed to fit
+  const { textWidth, titleBlockFits } = await import('../src/standards.mjs');
+  assert.ok(Math.abs(textWidth('KÝ HIỆU BẢN VẼ - Drawing No', 1.3) - 25.2) < 1.5);
+  const a4 = titleBlock({ paper: 'A4', orientation: 'portrait' }).entities[0].def.entities.filter((x) => x.type === 'text');
+  const lab = (s) => a4.find((x) => x.text === s);
+  for (const [s, cell] of [['KÝ HIỆU BẢN VẼ - Drawing No', 45 * 0.45 - 2.4], ['CHỦ NHIỆM TK - Chief of Project', 45 * 0.6 - 3], ['NỘI DUNG ĐIỀU CHỈNH', 45 - 24 - 1.5]]) {
+    const t = lab(s);
+    assert.ok(t.width_factor < 1 && textWidth(s, t.height) * t.width_factor <= cell + 1e-6, `${s} ${t.width_factor}`);
+  }
+  // every value of both title blocks has the width of its cell, for the bridge to fit and check
+  const fits = titleBlockFits();
+  assert.equal(fits.MCP_KHUNG_TEN_A3_NGANG.CONG_TRINH, 104);
+  assert.ok(fits.MCP_KHUNG_TEN_DOC_A4_DUNG_R.SO_BAN_VE > 0 && Object.keys(fits).length === 40);
+});
+
+test('English sets: the titles and attributes the engines write themselves are English', async () => {
+  const { setDrawingLanguage, titleBlock } = await import('../src/standards.mjs');
+  const { buildElevation, buildSection } = await import('../src/elevation.mjs');
+  const { rcSection, beamDetail, structureNotes } = await import('../src/structure.mjs');
+  const { buildPlan } = await import('../src/plan.mjs');
+  const VI = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
+  const texts = (ents) => ents.flatMap((e) => [e.text, ...(e.attributes ? Object.values(e.attributes) : []), ...(e.def?.attributes ?? []).map((a) => a.prompt)]).filter((t) => typeof t === 'string');
+  const spec = { walls: [{ points: [[0, 0], [6000, 0], [6000, 4000], [0, 4000]], closed: true, thickness: 200 }], openings: [{ wall: 0, segment: 0, at: [3000, 0], width: 900, type: 'door' }, { wall: 0, segment: 2, at: [3000, 4000], width: 1200, type: 'window' }], grids: { x: [0, 6000], y: [0, 4000] } };
+  setDrawingLanguage('en');
+  try {
+    const all = [
+      ...texts(buildElevation(spec, { side: 'bottom', at: [0, 0], scale: 100 }).entities),
+      ...texts(buildSection(spec, { from: [3000, -1000], to: [3000, 5000], at: [0, 0], scale: 100 }).entities),
+      ...texts(rcSection({ at: [0, 0], b: 220, h: 300, groups: [{ face: 'top', d: 16, n: 2 }], scale: 10 }).entities),
+      ...texts(beamDetail({ spans: [4000], b: 220, h: 400, bottom: { d: 16, n: 2 }, top: { d: 12 }, extra_top: null, stirrup: { d: 6, end: 100, mid: 200 } }).entities),
+      ...texts(buildPlan({ ...spec, language: 'en' }).entities),
+      ...texts(titleBlock({ paper: 'A3', language: 'en', info: { project: 'P' } }).entities),
+    ];
+    const vi = all.filter((t) => VI.test(t));
+    assert.deepEqual(vi, [], vi.join(' | '));
+    assert.ok(all.some((t) => /^ELEVATION/.test(t)) && all.some((t) => /^SECTION A-A/.test(t)) && all.some((t) => /^BEAM \(220x400\)/.test(t)), all.filter((t) => /ELEV|SECT|BEAM/.test(t)).join(' | '));
+  } finally {
+    setDrawingLanguage('vi');
+  }
+});
+
+test('roofs as planes: hips of two pitches, roofs that meet in valleys, measured exactly', async () => {
+  const { roofModel, roofTopAt } = await import('../src/roofs.mjs');
+  const DEG = Math.PI / 180, base = { overhang: 500, thickness: 150, base: 3600 };
+  const sum = (m) => m.faces.reduce((s, f) => s + f.slope, 0);
+  const lines = (m, k) => m.lines.filter((l) => l.kind === k).map((l) => Math.round(l.length * 1e4) / 1e4);
+  // a gable 10 x 6 with 500 overhang at 30°: 11 x 7 on plan over cos 30, one ridge of 11 m
+  let m = roofModel([{ ...base, type: 'gable', ridge: 'x', pitch: 30, region: [[0, 0], [10000, 6000]] }]);
+  assert.ok(near(sum(m), 77 / Math.cos(30 * DEG), 1e-9) && near(lines(m, 'ridge')[0], 11, 1e-9));
+  // a hip of one pitch: the same area, a ridge of 11 - 7 m, four hips
+  m = roofModel([{ ...base, type: 'hip', ridge: 'x', pitch: 30, region: [[0, 0], [10000, 6000]] }]);
+  assert.ok(near(sum(m), 77 / Math.cos(30 * DEG), 1e-9) && near(lines(m, 'ridge')[0], 4, 1e-9));
+  assert.deepEqual(lines(m, 'hip'), Array(4).fill(Math.round(Math.hypot(3.5 * Math.SQRT2, 3.5 * Math.tan(30 * DEG)) * 1e4) / 1e4));
+  // ends at 45°: the ridge ends (its height) / tan 45 in from the end eaves
+  m = roofModel([{ ...base, type: 'hip', ridge: 'x', pitch: 30, pitch_end: 45, region: [[0, 0], [10000, 6000]] }]);
+  const h = 3.5 * Math.tan(30 * DEG), d = h / Math.tan(45 * DEG);
+  assert.ok(near(sum(m), (2 * ((22 - 2 * d) / 2) * 3.5) / Math.cos(30 * DEG) + (2 * (7 * d) / 2) / Math.cos(45 * DEG), 1e-9));
+  assert.ok(near(lines(m, 'ridge')[0], 11 - 2 * d, 1e-4) && lines(m, 'hip').every((x) => near(x, Math.hypot(d, 3.5, h), 1e-4)));
+  assert.ok(near(roofTopAt({ ...base, type: 'hip', ridge: 'x', pitch: 30, pitch_end: 45, region: [[0, 0], [10000, 6000]] }, [5000, 3000]), 3600 + 3000 * Math.tan(30 * DEG), 1e-6));
+  // an L of two gables: what lies under the other roof is not counted (the plan of the union over cos 30), valleys
+  m = roofModel([{ ...base, type: 'gable', ridge: 'x', pitch: 30, region: [[0, 0], [12000, 6000]] }, { ...base, type: 'gable', ridge: 'y', pitch: 30, region: [[6000, 0], [12000, 12000]] }]);
+  assert.ok(near(sum(m), (13 * 7 + 7 * 13 - 7 * 7) / Math.cos(30 * DEG), 1e-3) && lines(m, 'valley').length === 4, `${sum(m)} ${lines(m, 'valley')}`);
+  // a gable that runs into a hip roof up to its ridge: no overhang at that end, its ridge ends on the hip's ridge
+  m = roofModel([{ ...base, type: 'gable', ridge: 'x', pitch: 30, region: [[0, 0], [9000, 6000]] }, { ...base, type: 'hip', ridge: 'y', pitch: 30, region: [[6000, 0], [12000, 12000]] }]);
+  assert.ok(lines(m, 'ridge').some((x) => near(x, 9.5, 1e-6)) && lines(m, 'valley').length >= 2, JSON.stringify(m.lines.map((l) => [l.kind, l.length])));
+  m = roofModel([{ ...base, type: 'gable', ridge: 'x', pitch: 30, region: [[0, 0], [12000, 6000]] }, { ...base, type: 'gable', ridge: 'y', pitch: 30, region: [[6000, 0], [12000, 12000]] }]);
+  // the roof plan of the L: the eaves less where one roof stands over the other, the lines, an arrow and its pitch on each slope
+  const { pitchedRoofPlan } = await import('../src/roofs.mjs');
+  const rp = pitchedRoofPlan([{ ...base, type: 'gable', ridge: 'x', pitch: 30, region: [[0, 0], [12000, 6000]] }, { ...base, type: 'gable', ridge: 'y', pitch: 30, region: [[6000, 0], [12000, 12000]] }], { scale: 100 });
+  assert.ok(near(rp.area, sum(m), 1e-3) && rp.entities.filter((e) => e.type === 'text').every((e) => e.text === '30° (i=58%)') && rp.entities.filter((e) => e.type === 'polyline').length === 4);
+});
+
+test('a gable over a building of floors: the gable walls stop under the roof, not a floor higher', () => {
+  const spec = { grids: { x: [0, 6000, 12000] }, roofs: [{ type: 'gable', ridge: 'x', pitch: 30, region: [[0, 0], [12000, 6000]] }],
+    floors: [{ walls: [{ id: 'O', points: [[0, 0], [12000, 0], [12000, 6000], [0, 6000]], closed: true, thickness: 200 }] }, {}] };
+  const s = buildSection(spec, { from: [-2000, 1700], to: [14000, 1700], at: [0, 0], scale: 100 });
+  // the roof at 3600 + 3300 = 6900 at the eave line, 1700 - (-500)... the underside over the cut at 6900 + (3000 - 1300) tan 30 - 150 / cos 30
+  const under = 6900 + 1700 * Math.tan(Math.PI / 6) - 150 / Math.cos(Math.PI / 6);
+  assert.ok(s.levels.every((l) => l < 8000) && s.levels.some((l) => Math.abs(l - under) < 1), JSON.stringify(s.levels));
+});
+
+test('straight and L stairs: wells in the slab above, design, concrete, bars, section and detail', async () => {
+  const { structuralCalc } = await import('../src/calc.mjs');
+  const { solidModel } = await import('../src/solids.mjs');
+  const { flightStairDetail } = await import('../src/stair.mjs');
+  const LS = { type: 'l', start: [3800, 2500], direction: 90, width: 900, treads: [8, 7], going: 260, turn: 'left' };
+  const H = { grids: { x: [100, 4900], y: [100, 9900] }, heights: { ground: -450 },
+    floors: [{ walls: [{ id: 'W1', points: [[100, 100], [4900, 100], [4900, 9900], [100, 9900]], closed: true, thickness: 200 }], stairs: [LS], rooms: [{ name: 'PHÒNG KHÁCH', at: [2500, 8500] }] },
+      { rooms: [{ name: 'PHÒNG NGỦ', at: [2500, 8500] }] }, { name: 'TUM', height: 2800, walls: [{ id: 'T1', points: [[100, 100], [2650, 100], [2650, 3000], [100, 3000]], closed: true, thickness: 200 }], rooms: [{ name: 'SÂN THƯỢNG', at: [3800, 6000] }] }] };
+  assert.equal(floorsOf(H)[1].spec.wells_below.length, 3, 'two flights and the landing open the slab above');
+  const R = structuralCalc({ spec: H });
+  assert.ok(R.stairs.length === 1 && R.stairs[0].main.ok);
+  const st = solidModel(R, {}).solids.filter((x) => x.kind === 'stair');
+  // two flights on the slope and the landing, by formula; the model measures the same
+  const f1 = Math.hypot(8 * 260, 3600 * 9 / 17), f2 = Math.hypot(7 * 260, 3600 * 8 / 17);
+  assert.ok(st.length === 1 && near(st[0].value, (f1 / 1000 + 0.9 + f2 / 1000) * 0.9 * 0.12, 1e-4) && near(st[0].net, st[0].value, 1e-3), JSON.stringify(st.map((x) => [x.formula, x.value, x.net])));
+  const r = flightStairDetail({ spec: H, stair: 0 });
+  assert.ok(r.stair.type === 'l' && r.stair.risers === 17 && r.main.some((e) => e.type === 'text' && e.text === 'MẶT CẮT 1-1') && r.detail.length > 10);
+});
+
+test('company rule sets from a file; the default from the setting', async () => {
+  const { ruleSet, checkRuleSet } = await import('../src/rules.mjs');
+  const R = ruleSet(new URL('../../docs/rules-template.json', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+  assert.deepEqual(R.void, { finish: 0.25, masonry: 0.25, formwork: 1, concrete: 0.1 });
+  assert.throws(() => checkRuleSet({ void: { finsh: 1 } }), /void.finsh/);
+  assert.throws(() => checkRuleSet({ junction: ['slab', 'roof'] }), /junction/);
+  const was = process.env.AUTOCAD_MCP_RULES;
+  try {
+    process.env.AUTOCAD_MCP_RULES = 'NET';
+    assert.equal(ruleSet().void.finish, 0);
+    process.env.AUTOCAD_MCP_RULES = '${user_config.rules}';
+    assert.equal(ruleSet().void.finish, 0.25, 'an unset extension setting is the default');
+  } finally {
+    if (was === undefined) delete process.env.AUTOCAD_MCP_RULES;
+    else process.env.AUTOCAD_MCP_RULES = was;
+  }
+});
+
+test('key plans, callouts and the drawing list by fields', async () => {
+  const { FIELD, detailCallout } = await import('../src/standards.mjs');
+  assert.equal(FIELD.layoutRef('KT-05'), '%<\\AcObjProp Object({layout:KT-05}).Name \\f "%tc1">%');
+  assert.equal(FIELD.sheetAttr('KT-01', 'TEN_BAN_VE'), '%<\\AcObjProp Object({attr:KT-01:TEN_BAN_VE}).TextString>%');
+  const c = detailCallout({ at: [0, 0], detail: 3, sheetText: FIELD.layoutRef('KT-05'), to: [1000, -2000], scale: 50 });
+  assert.ok(c.some((e) => e.type === 'circle' && e.radius === 250) && c.some((e) => e.type === 'text' && e.text === '3') && c.some((e) => e.text?.includes('{layout:KT-05}')) && c.filter((e) => e.type === 'line').length === 2);
+});
+
+test('audit of 1.6.0: roofs in pieces, steps on a floor, the stair soffit, view ids, quoted rule paths, recessed openings', async () => {
+  const { roofModel } = await import('../src/roofs.mjs');
+  const { buildPlan, straightFlights } = await import('../src/plan.mjs');
+  const { structuralCalc } = await import('../src/calc.mjs');
+  const { viewId } = await import('../src/views.mjs');
+  const { ruleSet } = await import('../src/rules.mjs');
+  const { presentationCheck } = await import('../src/presentation.mjs');
+  const base = { overhang: 500, thickness: 150, base: 3600 };
+  const g = (region) => ({ ...base, type: 'gable', ridge: 'x', pitch: 30, region });
+  const area = (rs) => roofModel(rs).faces.reduce((t, f) => t + f.slope, 0);
+  const one = area([g([[0, 0], [10000, 6000]])]);
+  // one roof given in two pieces, in two overlapping pieces, or twice: the same roof, no valleys
+  for (const rs of [[g([[0, 0], [5000, 6000]]), g([[5000, 0], [10000, 6000]])], [g([[0, 0], [6000, 6000]]), g([[4000, 0], [10000, 6000]])], [g([[0, 0], [10000, 6000]]), g([[0, 0], [10000, 6000]])]]) {
+    const m = roofModel(rs);
+    assert.ok(near(area(rs), one, 1e-3) && !m.lines.some((l) => l.kind === 'valley') && near(m.lines.reduce((t, l) => t + l.length, 0), 11, 1e-3), JSON.stringify(m.lines));
+  }
+  // three steps on a floor: no well, no RC stair; a stair from floor to floor still is one
+  const H = { grids: { x: [0, 6000], y: [0, 10000] }, floors: [{ walls: [{ points: [[0, 0], [6000, 0], [6000, 10000], [0, 10000]], closed: true, thickness: 200 }], stairs: [{ start: [3000, 4000], treads: 3, going: 300, height: 450 }], rooms: [{ name: 'PHÒNG KHÁCH', at: [3000, 8000] }] }, { rooms: [{ name: 'PHÒNG NGỦ', at: [3000, 8000] }] }] };
+  assert.ok(!floorsOf(H)[1].spec.wells_below && structuralCalc({ spec: H }).stairs.length === 0);
+  assert.ok(straightFlights([{ start: [0, 0], treads: 14, going: 260 }], 3600)[0].storey && !straightFlights([{ start: [0, 0], treads: 3, going: 300, height: 450 }], 3600)[0].storey);
+  // a straight stair after an L stair keeps its own index and waist
+  const fl = straightFlights([{ type: 'l', start: [0, 0], treads: [8, 7] }, { start: [5000, 0], waist: 180 }], 3600);
+  assert.deepEqual([...new Set(fl.map((x) => x.of))], [0, 1]);
+  assert.equal(fl.find((x) => x.of === 1).waist, 180);
+  // the cut flight: its soffit under every inner corner of the steps (riser 180 > the old 148 limit)
+  const S = { walls: [{ points: [[0, 0], [8000, 0], [8000, 4000], [0, 4000]], closed: true, thickness: 200 }], stairs: [{ start: [1000, 2000], direction: 0, width: 1000, treads: 19, going: 250 }] };
+  const sec = buildSection(S, { from: [-1000, 2000], to: [9000, 2000], at: [0, 0], scale: 50 });
+  const hatch = sec.entities.filter((e) => e.type === 'hatch' && e.pattern === 'AR-CONC').map((e) => e.boundary).find((b) => b.length > 30);
+  const xs = hatch.map((q) => q[0]), x0 = Math.min(...xs);
+  const soffit = hatch.filter((q, i) => i > 0 && q[1] < hatch[i - 1][1] - 100);
+  assert.ok(hatch && soffit.every((q) => q[1] <= (q[0] - x0) * (180 / 250) + Math.min(...hatch.map((p) => p[1])) + 1), JSON.stringify(soffit));
+  assert.ok(buildPlan({ ...S, stairs: [{ start: [1000, 2000], direction: 0, width: 1000 }] }).notes.some((n) => /riser 327/.test(n)));
+  // the two stair details and the callouts have views of their own; the ids of the U details drawn before stay
+  assert.equal(viewId('draw_stair_detail', { stair: 0, type: 'u' }), 'draw_stair_detail:stair=0');
+  assert.notEqual(viewId('draw_stair_detail', { stair: 0, type: 'straight' }), viewId('draw_stair_detail', { stair: 0, type: 'u' }));
+  assert.notEqual(viewId('draw_detail_callout', { detail: 1, sheet: 'KT-05' }), viewId('draw_detail_callout', { detail: 2, sheet: 'KT-05' }));
+  // a rule set path copied in quotes
+  assert.equal(ruleSet('"' + new URL('../../docs/rules-template.json', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1') + '"').void.formwork, 1);
+  // an opening in an outer wall set back from the outermost face: told it has no chain
+  const Lh = { walls: [{ points: [[0, 0], [6000, 0], [6000, 3000], [9000, 3000], [9000, 8000], [0, 8000]], closed: true }], openings: [{ wall: 0, segment: 2, at: [7500, 3000], width: 1200, type: 'window', tag: 'S1' }] };
+  assert.ok(presentationCheck({ plan: Lh, views: [{ tool: 'draw_plan' }], layouts: [] }).items.some((i) => i.code === 'dimsRecessed'));
+});
+
+// a PDF drawing made here: objects numbered from 1; compressed puts the small objects in an object stream and the
+// cross-references in a stream (as PDF 1.5 writers do)
+async function makePdf(objs, { compressed = false } = {}) {
+  const { zlibSync } = await import('fflate');
+  const enc = (s) => Uint8Array.from([...s].map((c) => c.charCodeAt(0) & 255));
+  const parts = [];
+  let size = 0;
+  const push = (b) => {
+    parts.push(b);
+    size += b.length;
+  };
+  push(enc('%PDF-1.6\n%\xE2\xE3\xCF\xD3\n'));
+  const offs = new Map(), inStm = new Map();
+  const n = objs.length;
+  const body = (o) => (typeof o === 'string' ? enc(o) : (() => {
+    const data = zlibSync(o.data);
+    return Uint8Array.from([...enc(`<< ${o.dict} /Length ${data.length} /Filter /FlateDecode >>\nstream\n`), ...data, ...enc('\nendstream')]);
+  })());
+  const small = compressed ? objs.map((o, i) => (typeof o === 'string' ? i + 1 : 0)).filter(Boolean) : [];
+  objs.forEach((o, i) => {
+    if (small.includes(i + 1)) return;
+    offs.set(i + 1, size);
+    push(enc(`${i + 1} 0 obj\n`));
+    push(body(o));
+    push(enc('\nendobj\n'));
+  });
+  let root = 1, total = n;
+  if (compressed) {
+    // the object stream, then the xref stream
+    let head = '', data = '';
+    small.forEach((num, k) => {
+      head += `${num} ${data.length} `;
+      data += objs[num - 1] + '\n';
+      inStm.set(num, k);
+    });
+    const stmNum = n + 1;
+    offs.set(stmNum, size);
+    push(enc(`${stmNum} 0 obj\n`));
+    push(body({ dict: `/Type /ObjStm /N ${small.length} /First ${head.length}`, data: enc(head + data) }));
+    push(enc('\nendobj\n'));
+    const xrefNum = n + 2;
+    total = xrefNum + 1;
+    const rows = [];
+    for (let i = 0; i < total; i++) {
+      if (inStm.has(i)) rows.push([2, (stmNum >> 16) & 255, (stmNum >> 8) & 255, stmNum & 255]);
+      else if (offs.has(i)) rows.push([1, (offs.get(i) >> 16) & 255, (offs.get(i) >> 8) & 255, offs.get(i) & 255]);
+      else if (i === xrefNum) rows.push([1, (size >> 16) & 255, (size >> 8) & 255, size & 255]);
+      else rows.push([0, 0, 0, 0]);
+    }
+    const xoff = size;
+    push(enc(`${xrefNum} 0 obj\n`));
+    push(body({ dict: `/Type /XRef /Size ${total} /W [1 3 0] /Root ${root} 0 R`, data: Uint8Array.from(rows.flat()) }));
+    push(enc(`\nendobj\nstartxref\n${xoff}\n%%EOF\n`));
+  } else {
+    const xoff = size;
+    let x = `xref\n0 ${total + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i <= total; i++) x += `${String(offs.get(i)).padStart(10, '0')} 00000 n \n`;
+    push(enc(`${x}trailer\n<< /Size ${total + 1} /Root ${root} 0 R >>\nstartxref\n${xoff}\n%%EOF\n`));
+  }
+  const out = new Uint8Array(size);
+  let o = 0;
+  for (const b of parts) {
+    out.set(b, o);
+    o += b.length;
+  }
+  return out;
+}
+
+test('PDF drawings: pages, layers, text in legacy fonts, dimensions as dimensions, the scale, text drawn as strokes', async () => {
+  const { openPdf, readPage, arialWidth, fontEncoding } = await import('../src/pdf.mjs');
+  const { pageToDrawing, dimValue, lineText, mixedMtext, rowsOf, roundScale } = await import('../src/pdfdraw.mjs');
+  const { VNI } = await import('../src/vnfont.mjs');
+  // "Mặt bằng tầng 1" typed for a VNI font: the bytes the PDF holds
+  const inv = new Map(Object.entries(VNI).map(([k, v]) => [v, k]));
+  const vni = [...'Mặt bằng tầng 1'].map((c) => inv.get(c) ?? c).join('');
+  const k = 100 * 25.4 / 72; // 1:100, drawing mm per point
+  const L1 = 3600 / k, L2 = 4200 / k, L3 = 4270 / k;
+  const x0 = 100, x1 = x0 + L1, x2 = x1 + L2;
+  const arrow = (tip, dir) => `${tip[0] + dir * 2.2} ${tip[1] - 0.4} m ${tip[0] + dir * 2.2} ${tip[1] + 0.4} l ${tip[0]} ${tip[1]} l h f\n`;
+  const content = [
+    // the walls (no layer), a circle of four arcs
+    '0.5 w 100 100 221.11 50 re S\n',
+    '420 300 m 420 311.05 411.05 320 400 320 c 388.95 320 380 311.05 380 300 c 380 288.95 388.95 280 400 280 c 411.05 280 420 288.95 420 300 c S\n',
+    // a chain of two dimensions with arrows on layer DIM, the values as text
+    '/OC /oc1 BDC 0.2 w\n',
+    `${x0} 200 m ${x0} 262 l S ${x1} 200 m ${x1} 262 l S ${x2} 200 m ${x2} 262 l S\n`,
+    `${x0 + 2.2} 260 m ${x1 - 2.2} 260 l S ${x1 + 2.2} 260 m ${x2 - 2.2} 260 l S\n`,
+    arrow([x0, 260], 1), arrow([x1, 260], -1), arrow([x1, 260], 1), arrow([x2, 260], -1),
+    `BT /F1 6 Tf ${(x0 + x1) / 2 - 6} 261.2 Td (3600) Tj ET BT /F1 6 Tf ${(x1 + x2) / 2 - 6} 261.2 Td (4200) Tj ET\n`,
+    // a dimension with ticks and no value as text (an SHX value): on a dimension layer with its extension lines
+    `${x0} 120 m ${x0} 152 l S ${x0 + L3} 120 m ${x0 + L3} 152 l S ${x0 - 1} 150 m ${x0 + L3 + 1} 150 l S\n`,
+    `${x0 - 1.1} 148.9 m ${x0 + 1.1} 151.1 l S ${x0 + L3 - 1.1} 148.9 m ${x0 + L3 + 1.1} 151.1 l S\n`,
+    'EMC\n',
+    // a note in a VNI font, a title in Helvetica
+    `BT /F2 10 Tf 1 0 0 1 300 500 Tm (${vni.replace(/[()\\]/g, (c) => '\\' + c)}) Tj ET\n`,
+    'BT /F1 12 Tf 300 470 Td [(MAT) -250 (CAT)] TJ ET\n',
+    // text drawn as strokes on layer GHI CHU: two lines, a tone mark over the first
+    '/OC /oc2 BDC 0.2 w\n',
+    ...[0, 4, 8, 12].map((d) => `${500 + d} 400 m ${500 + d} 405 l ${502 + d} 405 l S\n`),
+    '504 407 m 506 408.2 l S\n',
+    ...[0, 4, 8].map((d) => `${500 + d} 393 m ${502 + d} 398 l S\n`),
+    'EMC\n',
+  ].join('');
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [5 0 R 6 0 R] /D << /Order [5 0 R 6 0 R] >> >> >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F1 7 0 R /F2 8 0 R >> /Properties << /oc1 5 0 R /oc2 6 0 R >> >> /Contents 4 0 R /VP [<< /Type /Viewport /BBox [0 0 842 595] /Measure << /Type /Measure /Subtype /RL /X [<< /C 352.78 >>] >> >>] >>',
+    { dict: '', data: Uint8Array.from([...content].map((c) => c.charCodeAt(0) & 255)) },
+    '<< /Type /OCG /Name (DIM) >>',
+    '<< /Type /OCG /Name (GHI CHU) >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+    '<< /Type /Font /Subtype /TrueType /BaseFont /VNI-Times /Encoding /WinAnsiEncoding >>',
+  ];
+  for (const compressed of [false, true]) {
+    const doc = openPdf(await makePdf(objs, { compressed }));
+    assert.equal(doc.pages().length, 1);
+    assert.deepEqual(doc.layers(), ['DIM', 'GHI CHU']);
+    const page = readPage(doc, 0);
+    assert.deepEqual(page.size, [842, 595]);
+    assert.ok(page.texts.some((t) => t.text === 'Mặt bằng tầng 1' && t.legacy === 'vni'), JSON.stringify(page.texts.map((t) => t.text)));
+    assert.ok(page.texts.some((t) => t.text === '3600' && t.layer === 'DIM'));
+    assert.ok(page.paths.some((p) => p.subs.some((s) => s.circle && near(s.circle.radius, 20, 0.05))));
+    assert.equal(page.viewports[0].factor, 352.78);
+    const r = pageToDrawing(page, { styles: { latin: 'MCP-ARIAL', cjk: 'MCP-SIMSUN' } });
+    // the scale from the two printed values (the PDF's own record says 1:1000)
+    assert.equal(r.scale.source, 'dimensions');
+    assert.equal(r.scale.scale, 100);
+    assert.equal(r.scale.pdf, 1000);
+    // three dimensions: the two of the chain measure what they print, the one with ticks measures its length
+    assert.equal(r.dims.length, 3, JSON.stringify(r.dims));
+    const lenOf = (d) => Math.round(Math.hypot(d.to[0] - d.from[0], d.to[1] - d.from[1]));
+    assert.deepEqual(r.dims.map(lenOf).sort(), [3600, 4200, 4270].sort());
+    assert.ok(r.dims.every((d) => d.kind === 'linear' && d.direction === 'horizontal' && d.layer === 'DIM' && d.text === undefined));
+    assert.equal(r.mismatched.length, 0);
+    assert.equal(r.dimStyle.arrow, 'closed');
+    // the printed values are not drawn again as text; the note and the title are, the title joined across its pieces
+    assert.ok(!r.texts.some((t) => t.text === '3600'));
+    assert.ok(r.texts.some((t) => t.text === 'Mặt bằng tầng 1' && t.layer === 'A-ANNO-TEXT' && t.style === 'MCP-ARIAL'));
+    assert.ok(r.texts.some((t) => t.text === 'MAT CAT'), JSON.stringify(r.texts.map((t) => t.text)));
+    // the dimension lines, arrows and extension lines are gone from the lines; the walls and the circle stay
+    assert.ok(r.entities.some((e) => e.type === 'circle' && near(e.radius, 20 * k, 2)));
+    assert.ok(r.entities.some((e) => e.type === 'polyline' && e.closed && near(Math.abs(e.points[1][0] - e.points[0][0]), 221.11 * k, 1)));
+    assert.ok(!r.entities.some((e) => e.layer === 'DIM'), JSON.stringify(r.entities.filter((e) => e.layer === 'DIM')));
+    // the strokes on GHI CHU: one block of two lines (the tone mark joins the first)
+    assert.equal(r.blocks.length, 1, JSON.stringify(r.blocks.map(({ entities, ...b }) => b)));
+    assert.equal(r.blocks[0].rows.length, 2);
+    assert.equal(r.blocks[0].layer, 'GHI CHU');
+  }
+  // a given scale; a region of the page from its corner
+  const doc = openPdf(await makePdf(objs));
+  const part = pageToDrawing(readPage(doc, 0), { scale: 50, region: [30, 60, 120, 110], at: [1000, 0] });
+  assert.equal(part.scale.source, 'given');
+  // only the chain is in the region; at 1:50 it is drawn half size and its printed values are listed as not matching
+  assert.equal(part.dims.length, 2, JSON.stringify(part.dims));
+  assert.ok(part.dims.every((d) => d.from[0] >= 1000 && d.text), JSON.stringify(part.dims));
+  assert.deepEqual(part.mismatched.map((m) => [m.printed, m.measured]), [['3600', 1800], ['4200', 2100]]);
+  assert.ok(!part.entities.some((e) => e.type === 'circle'));
+  // the values of dimensions, scales, the fonts of the legacy encodings
+  assert.deepEqual(['3600', '3.600', '1,200', '~450', '12.5', 'R500', 'L=400', ''].map(dimValue), [3600, 3600, 1200, 450, 12.5, null, null, null]);
+  assert.equal(roundScale(35.2), 100);
+  assert.equal(roundScale(36.8), 104.31);
+  assert.deepEqual(['VNI-Times', 'ABCDEF+VNI-Helve-Condense', '.VnTime', 'VnArialH', 'ArialMT'].map(fontEncoding), ['vni', 'vni', 'tcvn3', 'tcvn3', null]);
+  // a line typed for a line of strokes: Latin to its length (a width factor), its capitals under the tone marks
+  const box = [0, 0, 1000, 130];
+  const e = lineText('Hố ga hiện trạng', box, { styles: { latin: 'MCP-ARIAL', cjk: 'MCP-SIMSUN' }, width: arialWidth });
+  assert.ok(e.height > 60 && e.height < 110 && e.at[1] > 0, JSON.stringify(e));
+  assert.ok(near(arialWidth('Hố ga hiện trạng', e.height) * (e.width_factor ?? 1), 1000, 1000 * 0.06), JSON.stringify(e));
+  const c = lineText('现状检查井', [0, 0, 1000, 220], { styles: { latin: 'MCP-ARIAL', cjk: 'MCP-SIMSUN' }, width: arialWidth });
+  assert.ok(c.style === 'MCP-SIMSUN' && near(c.height, 1000 / 5 / 1.43, 0.01) && c.width_factor === undefined);
+  assert.equal(mixedMtext('Bó vỉa\n现状路缘石'), 'Bó vỉa\n{\\fSimSun|b0|i0|c134|p2;现状路缘石}');
+  // rows: two lines, a dot under the second joins it
+  const it = (b) => ({ box: b });
+  assert.equal(rowsOf([it([0, 10, 5, 15]), it([6, 10, 10, 15]), it([0, 0, 5, 5]), it([2, -1.5, 3, -0.8])]).length, 2);
+  // an encrypted file is refused with a reason
+  const enc = new TextEncoder().encode('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer << /Size 2 /Root 1 0 R /Encrypt << /Filter /Standard >> >>\nstartxref\n47\n%%EOF\n');
+  assert.throws(() => openPdf(enc), /encrypted/);
+});
+
+test('PDF drawings: split values, slanted dimensions, fills with holes, white masks, forms, viewport units', async () => {
+  const { openPdf, readPage, arialWidth } = await import('../src/pdf.mjs');
+  const { pageToDrawing } = await import('../src/pdfdraw.mjs');
+  const k = 100 * 25.4 / 72;
+  const f = (v) => v.toFixed(3);
+  // an arrow: its tip, and the unit vector from the tip to its base
+  const arrow = (t, d) => {
+    const b = [t[0] + d[0] * 2.2, t[1] + d[1] * 2.2], n = [-d[1] * 0.4, d[0] * 0.4];
+    return `${f(b[0] + n[0])} ${f(b[1] + n[1])} m ${f(b[0] - n[0])} ${f(b[1] - n[1])} l ${f(t[0])} ${f(t[1])} l h f\n`;
+  };
+  // a horizontal dimension of 3600 whose value the PDF wrote in two pieces
+  const L1 = 3600 / k, h0 = [100, 300];
+  // a dimension of 3000 at 30 degrees, its value turned with it
+  const L2 = 3000 / k, u = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)], nn = [-u[1], u[0]], A = [100, 400], B = [A[0] + u[0] * L2, A[1] + u[1] * L2];
+  const tw = 4 * 0.556 * 6; // the length of the value at 6 pt (Arial digits: the font has no Widths)
+  const mid = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2], ts = [mid[0] - u[0] * tw / 2 + nn[0] * 1.2, mid[1] - u[1] * tw / 2 + nn[1] * 1.2];
+  const content = [
+    '0.2 w\n',
+    `${f(h0[0] + 2.2)} ${h0[1]} m ${f(h0[0] + L1 - 2.2)} ${h0[1]} l S\n`, arrow(h0, [1, 0]), arrow([h0[0] + L1, h0[1]], [-1, 0]),
+    `BT /F1 6 Tf ${f(h0[0] + L1 / 2 - 6.7)} ${h0[1] + 1.2} Td (36) Tj (00) Tj ET\n`,
+    `${f(A[0] + u[0] * 2.2)} ${f(A[1] + u[1] * 2.2)} m ${f(B[0] - u[0] * 2.2)} ${f(B[1] - u[1] * 2.2)} l S\n`, arrow(A, u), arrow(B, [-u[0], -u[1]]),
+    `BT /F1 6 Tf ${f(u[0])} ${f(u[1])} ${f(-u[1])} ${f(u[0])} ${f(ts[0])} ${f(ts[1])} Tm (3000) Tj ET\n`,
+    // a blue square with a square hole (even-odd), a white mask, a green fill stroked open (B does not close it)
+    '0 0 1 rg 300 100 40 40 re 310 110 20 20 re f*\n',
+    '1 1 1 rg 600 100 20 20 re f\n',
+    '0 0 0 RG 0 1 0 rg 700 100 m 720 100 l 720 120 l B\n',
+    // a form drawn in the red of its caller
+    'q 1 0 0 RG 0.5 w /Fm1 Do Q\n',
+  ].join('');
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F1 5 0 R >> /XObject << /Fm1 6 0 R >> >> /Contents 4 0 R /VP [<< /Type /Viewport /BBox [0 0 842 595] /Measure << /Type /Measure /Subtype /RL /X [<< /U (m) /C 0.35278 >>] >> >>] >>',
+    { dict: '', data: Uint8Array.from([...content].map((c) => c.charCodeAt(0) & 255)) },
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    { dict: '/Type /XObject /Subtype /Form /BBox [0 0 842 595]', data: new TextEncoder().encode('600 500 m 650 500 l S') },
+  ];
+  const page = readPage(openPdf(await makePdf(objs)), 0);
+  // the viewport's measure in metres, in mm
+  assert.ok(near(page.viewports[0].factor, 352.78, 0.01));
+  // the form's line in the caller's red
+  assert.ok(page.paths.some((p) => p.stroke && p.subs[0].pts[0][0] === 600 && p.color[0] === 255 && p.color[2] === 0), JSON.stringify(page.paths.map((p) => p.color)));
+  const r = pageToDrawing(page, { styles: { latin: 'MCP-ARIAL', cjk: 'MCP-SIMSUN' }, width: arialWidth });
+  assert.equal(r.scale.source, 'dimensions');
+  assert.equal(r.scale.scale, 100);
+  // the value in two pieces is one: 3600; the slanted dimension measures along its line
+  assert.equal(r.dims.length, 2, JSON.stringify(r.dims));
+  const slanted = r.dims.find((d) => typeof d.direction === 'number');
+  assert.ok(slanted && near(slanted.direction, 30, 0.01) && slanted.kind === 'linear', JSON.stringify(r.dims));
+  assert.ok(!r.texts.some((t) => /^(36|00|3600|3000)$/.test(t.text)), JSON.stringify(r.texts));
+  assert.equal(r.mismatched.length, 0, JSON.stringify(r.mismatched));
+  // one hatch for the square with its hole; no hatch for the white mask; the open fill keeps its outline open
+  const hatches = r.entities.filter((e) => e.type === 'hatch');
+  assert.ok(hatches.some((h) => h.boundaries?.length === 1 && near(Math.abs(h.boundary[0][0] - 300 * k), 0, 1) && h.color?.[2] === 255), JSON.stringify(hatches));
+  assert.ok(!hatches.some((h) => near(h.boundary[0][0], 600 * k, 1)));
+  assert.ok(r.entities.some((e) => e.type === 'polyline' && e.points.length === 3 && !e.closed));
+  assert.ok(hatches.some((h) => h.color?.[1] === 255));
 });
 
 test('columns in eccentric compression: random eccentricity, second order, large and small eccentricity', () => {
@@ -1133,6 +1973,77 @@ test('bar schedule and bill of quantities of the structural set', () => {
   assert.ok(B.pages.length >= 1 && B.boq.entities.some((e) => e.type === 'table' && e.title === 'BẢNG TỔNG HỢP KHỐI LƯỢNG VẬT TƯ'));
   const csv = boqCsv(B.groups, Q);
   assert.ok(csv.includes('BẢNG THỐNG KÊ CỐT THÉP') && csv.includes('Bê tông móng M1'));
+});
+
+// a house of n floors on two rows of columns, W x D, cross walls at ys
+const rowHouse = (W, D, ys, n = 3) => {
+  const outer = { points: [[100, 100], [W - 100, 100], [W - 100, D - 100], [100, D - 100]], closed: true, thickness: 200 };
+  const walls = [outer, ...ys.map((y) => ({ points: [[100, y], [W - 100, y]], thickness: 200 }))];
+  const grids = { x: [100, W - 100].map((at, i) => ({ at, label: String(i + 1) })), y: [100, ...ys, D - 100].map((at, i) => ({ at, label: 'ABCDEFGH'[i] })) };
+  return { walls, grids, heights: { ground: -450, foundation: { depth: 1500 } }, floors: Array.from({ length: n }, (_, i) => ({ name: `TẦNG ${i + 1}`, height: 3600, walls, openings: [], rooms: [] })) };
+};
+
+test('strip footings and rafts: pressure within R, the columns on them, the bill and its checks, plan and details', () => {
+  const H = rowHouse(5000, 12000, [4000, 8000]), F = floorsOf(H);
+  // pads stay the default; auto takes strips on weak soil and pads on good soil
+  assert.equal(structuralCalc({ spec: H }).foundation.design ?? null, null);
+  assert.equal(structuralCalc({ spec: H, soil: 80, footing: { type: 'auto' } }).foundation.type, 'strip');
+  assert.equal(structuralCalc({ spec: H, soil: 200, footing: { type: 'auto' } }).foundation.type, 'pad');
+  assert.throws(() => structuralCalc({ spec: H, footing: { type: 'pile' } }), /footing\.type/);
+  for (const type of ['strip', 'raft']) {
+    const R = structuralCalc({ spec: H, soil: 100, footing: { type } }), D = R.foundation.design;
+    assert.equal(D.type, type);
+    const bases = type === 'strip' ? D.strips : [D.raft];
+    // the load of the columns reaches the ground: mean pressure at least N / area, no more than R
+    const area = bases.reduce((s, q) => s + q.B * (type === 'strip' ? q.L * 1000 : q.L), 0) / 1e6, N = R.columns.filter((c) => c.base).reduce((s, c) => s + c.N, 0);
+    assert.ok(bases.every((q) => q.p <= 100 * 1.01 && q.pMax <= 120 * 1.01), JSON.stringify(bases.map((q) => [q.p, q.pMax])));
+    assert.ok(area * 100 * 1.15 >= N / 1.15, `${area} m2 for ${N} kN`);
+    // every column stands on it, none on a pad
+    assert.ok(R.columns.filter((c) => !c.on).every((c) => c.base && !c.foot && c.bottom === -(1500 - c.base.H)), JSON.stringify(R.columns.slice(0, 2)));
+    const B = boqSheets(R), marks = B.groups.flatMap((g) => g.rows.map((x) => x.mark));
+    assert.deepEqual((B.checks ?? B.quantities.checks).filter((c) => !c.ok).map((c) => c.id), []);
+    for (const m of type === 'strip' ? ['MB1-1', 'MB1-2', 'MB1-3', 'MB1-4', 'MB1-5'] : ['BE-1', 'BE-3', 'SM1-1', 'SM1-2', 'SM1-3']) assert.ok(marks.includes(m), `${m} in ${marks.join(' ')}`);
+    kcWorkbook(R, B);
+    const fp = framingPlan({ spec: F[0].spec, level: -450, name: 'MÓNG', prefix: 'GM.', beam: { h: 400 }, column: { sizes: R.design.columns }, foundation: { depth: 1500, sizes: R.design.footings, ...R.design.foundation } });
+    assert.ok(fp.entities.some((e) => e.type === 'text' && (type === 'strip' ? /^MB1 \(B=/ : /^SM1 \(/).test(e.text)), 'the names on the plan');
+    const all = detailsOf(D, { depth: 1500, ground: -450, column: 220 });
+    assert.equal(all.length, D.types.length);
+    const d = stripDetail({ ...all[0], scale: 25, at: [0, 0] });
+    assert.ok(d.entities.some((e) => e.type === 'text' && e.text === `${all[0].name}-${type === 'strip' ? 4 : 2}`) && !d.assumed.some((a) => ['b', 'H', 'flange', 'mesh', 'top'].includes(a.item)), JSON.stringify(d.assumed));
+  }
+  assert.throws(() => stripDetail({ B: 1200, b: 300, H: 200, flange: 250 }), /flange/);
+});
+
+test('slab reinforcement plan and column schedule: the marks, spacings and counts of the bar schedule', () => {
+  const H = rowHouse(8000, 12000, [4000, 8000]);
+  H.floors[0].stairs = [{ type: 'u', region: [[4500, 4200], [7800, 7800]], direction: 'up' }];
+  H.floors[1].balconies = [{ region: [[0, -1200], [8000, 0]] }];
+  const R = structuralCalc({ spec: H, footing: { type: 'strip' } }), S = slabOf(R, 2);
+  assert.ok(S.name === 'TẦNG 2' && slabOf(R, 'mái').kind === 'roof' && slabOf(R, 'TẦNG 3').name === 'TẦNG 3' && !slabOf(R, 9) && !slabOf(R, 'MÓNG'));
+  const p = slabRebarPlan({ R, S, spec: H, scale: 100 }), rows = rebarGroups(R).find((g) => g.slab === 'TẦNG 2').sched.rows;
+  // every bar of the plan is a line of the table with the same diameter, and the other way round
+  assert.deepEqual([...new Set(p.bars.map((b) => b.mark))].sort(), rows.map((r) => r.mark).sort());
+  for (const b of p.bars) assert.equal(rows.find((r) => r.mark === b.mark).d, b.bar.d, b.mark);
+  // a bottom bar of a whole panel is as long as the table says; no bar crosses the stair opening
+  assert.equal(p.bars.find((b) => b.mark === 'S2-1').b - p.bars.find((b) => b.mark === 'S2-1').a, rows.find((r) => r.mark === 'S2-1').length);
+  const well = [4500, 4200, 7800, 7800];
+  for (const b of p.bars) {
+    const [x0, y0, x1, y1] = b.axis === 'x' ? [b.a, b.c, b.b, b.c] : [b.c, b.a, b.c, b.b];
+    assert.ok(!(x1 > well[0] + 150 && x0 < well[2] - 150 && y1 > well[1] + 150 && y0 < well[3] - 150), `${b.mark} ${[x0, y0, x1, y1]} in the opening`);
+  }
+  // the balcony bars run from inside the house to the edge of the slab
+  const bc = p.bars.find((b) => b.mark === 'BC2-1');
+  assert.ok(bc.a === -1180 && bc.b > 1000 && bc.layer === 'top', JSON.stringify(bc));
+  assert.ok(p.entities.some((e) => e.type === 'text' && e.text === `S2-1 Ø${S.design.x.d}a${S.design.x.s}`) && p.crowded <= 4, String(p.crowded));
+  assert.ok(slabRebarNotes(R, S, 'en').length === slabRebarNotes(R, S).length && slabBars(S, []).length >= p.bars.length);
+  assert.ok(slabRebarPlan({ R, S: slabOf(R, 'roof'), spec: H }).bars.length > 0);
+  const c = columnSchedule({ R }), all = rebarGroups(R).filter((g) => /^CỘT/.test(g.title)).flatMap((g) => g.sched.rows);
+  assert.equal(c.types.reduce((s, t) => s + t.count, 0), R.columns.length);
+  assert.ok(near(c.types.reduce((s, t) => s + t.count * t.kg, 0), all.reduce((s, r) => s + (r.total * r.length * kgPerM(r.d)) / 1000, 0), 1), 'the steel of the columns as in the bar schedule');
+  assert.ok(c.entities.some((e) => e.type === 'table' && e.title === 'BẢNG THỐNG KÊ CỘT' && e.rows.length === c.types.length + 1));
+  assert.ok(columnElevations({ R }).entities.some((e) => e.type === 'text' && /^NỐI \d+/.test(e.text)));
+  // the bars drawn on the faces are all the bars
+  for (const n of [4, 6, 8, 10, 12, 16]) assert.equal(columnBarFaces(n, 20, [300, 500]).reduce((s, g) => s + (g.face === 'sides' ? 2 * g.n : g.n), 0), n, String(n));
 });
 
 test('architectural finish quantities: tiles, paint inside and outside, waterproofing, stair granite, railings, doors', () => {
@@ -2968,7 +3879,7 @@ test('electrical set: boards, switches by the doors, sockets, air conditioners, 
   assert.ok(Q.rows.some((r) => /^MCB 2P 32A$/.test(r.item ?? '') && r.plus === 1), 'the spare way of the main board is counted');
 });
 
-test('plumbing set: shaft and stacks, fixtures, supply and drainage runs, septic tank, calculation, quantities', () => {
+test('plumbing set: shaft and stacks, fixtures, supply and drainage runs, septic tank, calculation, quantities', async () => {
   const floors = mepFloorsOf();
   const D = plumbingDesign({ floors, roofDrains: [{ at: [400, 400] }, { at: [5600, 8600] }] });
   assert.equal(D.shafts.length, 1, 'the WCs are stacked: one shaft');
@@ -3017,9 +3928,141 @@ test('plumbing set: shaft and stacks, fixtures, supply and drainage runs, septic
   assert.ok(D2.shafts[0].stacks.rain && D2.floors[0].downpipes.some((d) => d.shaft) && D2.shafts[0].d >= 380);
   const Q = plumbingQuantities(D);
   assert.ok(Q.rows.some((r) => /^Ống thoát xí uPVC D110$/.test(r.item ?? '')) && Q.rows.some((r) => /^Bể tự hoại 3 ngăn/.test(r.item ?? '')));
+  // the fittings counted at the nodes of the 3D network, not a lump sum: a tee where each floor's toilet joins the soil
+  // stack, an elbow at the foot of each downpipe, an end connector at every tap
+  const fit = (re) => Q.rows.filter((r) => re.test(r.item ?? '')).reduce((t, r) => t + r.q, 0);
+  assert.ok(!Q.rows.some((r) => /25%/.test(r.item ?? '')), 'no lump sum');
+  assert.equal(fit(/^Tê uPVC D110 \(Ống thoát xí/), D.floors.filter((F) => F.fixtures.some((x) => x.kind === 'toilet')).length);
+  assert.equal(fit(/^Cút 90° uPVC D90 \(Ống thoát nước mưa/), 2 * new Set(D.floors.flatMap((F) => F.downpipes.map((d) => d.at.join(',')))).size);
+  const taps = D.floors.reduce((t, F) => t + F.fixtures.length + F.fixtures.filter((x) => x.hotAt).length, 0);
+  assert.ok(fit(/^Đầu nối .* PPR /) >= taps, `${fit(/^Đầu nối .* PPR /)} >= ${taps}`);
+  // every fixture has its cold drop (a tap fed from a run passing by too); a ground floor fixture that drains to the
+  // manhole joins the buried pipe: no trap arm left hanging
+  const { pipeRoutes } = await import('../src/pipenet.mjs');
+  const routes = pipeRoutes(D, { ventTop: 9000, roofLevel: 9000, fixture: (x) => ({ sys: x.kind === 'toilet' ? 'soil' : 'waste', dn: x.kind === 'toilet' ? 110 : 60 }) });
+  assert.equal(routes.filter((r) => r.what === 'tap' && r.sys === 'cold').length, D.floors.reduce((t, F) => t + F.fixtures.length, 0));
+  const ends = new Set(routes.flatMap((r) => [r.pts[0], r.pts[r.pts.length - 1]].map((q) => `${r.sys}@${q.map(Math.round).join(',')}`)));
+  const loose = routes.filter((r) => r.what === 'trap').filter((r) => {
+    const q = r.pts[1], k = `${r.sys}@${q.map(Math.round).join(',')}`;
+    return !routes.some((o) => o !== r && o.sys === r.sys && o.pts.some((p, i) => {
+      const b = o.pts[i + 1];
+      if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 5) return true;
+      if (!b) return false;
+      const d = [b[0] - p[0], b[1] - p[1], b[2] - p[2]], L2 = d[0] ** 2 + d[1] ** 2 + d[2] ** 2, t = Math.max(0, Math.min(1, ((q[0] - p[0]) * d[0] + (q[1] - p[1]) * d[1] + (q[2] - p[2]) * d[2]) / L2));
+      return Math.hypot(p[0] + d[0] * t - q[0], p[1] + d[1] * t - q[1], p[2] + d[2] * t - q[2]) < 5;
+    })) && ends.has(k);
+  });
+  assert.deepEqual(loose.map((r) => r.pts[1]), [], 'every trap arm joins its drain');
+  // the network on its own: an L of two pipes is one elbow, a branch on a pipe a tee, the lengths through the fittings
+  const { pipeNetwork } = await import('../src/pipenet.mjs');
+  const N = pipeNetwork([{ sys: 'cold', dn: 25, pts: [[0, 0, 300], [3000, 0, 300], [3000, 2000, 300]] }, { sys: 'cold', dn: 20, pts: [[1000, 0, 300], [1000, 0, 1100]] }]);
+  assert.deepEqual(N.fittings.map((f) => `${f.kind} ${f.size} ${f.count}`).sort(), ['elbow90 D25 1', 'end D20 1', 'end D25 2', 'tee D25/20 1']);
+  assert.ok(near(N.lengths.get('cold|25'), 5, 1e-9) && near(N.lengths.get('cold|20'), 0.8, 1e-9));
   const wb = plumbingWorkbook(D, Q);
   assert.ok(wb.subarray(0, 2).toString() === 'PK' && (wb.toString('latin1').match(/<f>/g) || []).length > 20, 'live formulas');
   assert.ok(!wb.toString('utf8').includes('>NaN<'), 'every measured length is a number');
+});
+
+// an office floor by outlines: a corridor with rooms on both sides, one of them an L
+const FLOOR = (() => {
+  const r = (name, x0, y0, x1, y1) => ({ name, poly: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] });
+  return [r('HÀNH LANG', 0, 0, 24000, 2000), r('VĂN PHÒNG', 0, 2100, 14000, 10000), r('PHÒNG HỌP', 14100, 2100, 20000, 10000), r('CẦU THANG', 20100, 2100, 24000, 10000),
+    r('WC NAM', 0, -4000, 3000, -100), r('BẾP', 3100, -4000, 8000, -100), { name: 'VĂN PHÒNG 2', poly: [[8100, -8000], [24000, -8000], [24000, -100], [15000, -100], [15000, -4000], [8100, -4000]] }];
+})();
+const samplesOf = (poly, step) => {
+  const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1]), out = [];
+  for (let x = Math.min(...xs) + 50; x < Math.max(...xs); x += step) for (let y = Math.min(...ys) + 50; y < Math.max(...ys); y += step) if (inside([x, y], poly)) out.push([x, y]);
+  return out;
+};
+
+test('fire protection: every spot in reach of its detectors, heads on pipes sized by what they feed, bills of floors add up', () => {
+  const D = fireDesign({ name: 'T3', rooms: FLOOR, exits: [[21500, 2000]], lights: [{ at: [7000, 6050] }] });
+  const d2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  for (const r of D.rooms.filter((x) => x.det && x.det !== 'none')) {
+    const own = D.detectors.filter((d) => d.room === r.name), reach = r.det === 'smoke' ? 7200 : 3600;
+    assert.equal(own[0].kind, ['BẾP', 'WC NAM'].includes(r.name) ? 'heat' : 'smoke');
+    assert.ok(samplesOf(r.poly, 250).every((p) => own.some((d) => d2(d.at, p) <= reach + 60)), r.name);
+  }
+  assert.ok(D.detectors.every((d) => d2(d.at, [7000, 6050]) >= 350), 'off the light');
+  // sprinklers: 4 m apart at most and 2 m from the walls, none in the stair and the WC; each on the network, the sum at the riser
+  const own = (n) => D.heads.filter((h) => h.room === n);
+  assert.ok(!own('CẦU THANG').length && !own('WC NAM').length && own('VĂN PHÒNG').length === 8, String(own('VĂN PHÒNG').length));
+  assert.ok(samplesOf(FLOOR[6].poly, 250).every((p) => own('VĂN PHÒNG 2').some((h) => Math.abs(h.at[0] - p[0]) <= 2001 && Math.abs(h.at[1] - p[1]) <= 2001)));
+  assert.ok(D.net.loads.every((l) => l.L > 0) && D.pipes.filter((p) => d2(p.a, D.riser) < 1).reduce((t, p) => t + p.n, 0) === D.heads.length);
+  assert.ok(D.pipes.every((p) => p.dn === headPipe(p.n, 'low')) && headPipe(1, 'low') === 25 && headPipe(200, 'low') >= 100);
+  assert.deepEqual(D.warnings, []);
+  // the ways out: a call point beside each, a sounder, a sign over it; an extinguisher for every 150 m2
+  assert.ok(D.calls.some((c) => d2(c.at, [21500, 2000]) < 2500) && D.signs[0].over && D.bottles.length >= Math.ceil(D.area / 150));
+  for (const mode of ['alarm', 'water', 'escape']) assert.ok(firePlan(D, { mode, legendAt: [30000, 10000] }).entities.length > 10, mode);
+  // three floors: three times one, in one bill
+  const q = (Q, re) => Q.rows.find((r) => re.test(r.item))?.q, one = fireQuantities(D), three = fireQuantities(joinFloors([D, { ...D, name: 'T4' }, { ...D, name: 'T5' }]));
+  assert.equal(q(three, /Đầu báo khói/), 3 * q(one, /Đầu báo khói/));
+  assert.equal(q(one, /sprinkler/i), D.heads.length);
+  // what the regulation asks for: known, not needed, or not enough given to say
+  assert.deepEqual([fireNeeds({ occupancy: 'house', storeys: 3, area: 200, height: 11 }).alarm, fireNeeds({ occupancy: 'office', storeys: 6, area: 300, height: 20 }).alarm, fireNeeds({ occupancy: 'office', storeys: 2 }).alarm], [false, true, null]);
+  // a terrace alone: nothing to place, nothing to fail on
+  assert.equal(fireDesign({ rooms: [{ name: 'SÂN THƯỢNG', poly: FLOOR[1].poly }] }).detectors.length, 0);
+});
+
+test('air conditioning: units for the load, the flow of every duct behind it, slopes and speeds, the bill of several floors', () => {
+  for (const unit of ['auto', 'ducted', 'cassette', 'wall']) {
+    const D = hvacDesign({ name: 'T3', rooms: FLOOR, doors: [{ room: 'VĂN PHÒNG', at: [7000, 2050] }, { room: 'WC NAM', at: [1500, -50] }], options: { unit } });
+    for (const r of D.rooms.filter((x) => x.need)) {
+      const btu = r.units.reduce((t, u) => t + u.btu, 0);
+      assert.ok(btu >= 0.9 * r.need && r.units.every((u) => u.type === 'wall' || inside(u.at, r.poly)), `${unit} ${r.name}`);
+      // what the diffusers of a room blow is what its ducted units move
+      const blown = D.terminals.filter((t) => t.kind === 'diffuser' && t.room === r.name).reduce((t, x) => t + x.q, 0), moved = r.units.filter((u) => u.type === 'ducted').reduce((t, u) => t + u.q, 0);
+      assert.ok(Math.abs(blown - moved) <= 12, `${unit} ${r.name} ${blown} ${moved}`);
+    }
+    assert.ok(unit !== 'ducted' || D.terminals.some((t) => t.kind === 'diffuser' && t.room === 'VĂN PHÒNG 2'));
+    for (const d of D.ducts.filter((x) => x.q)) {
+      const A = d.dia ? (Math.PI * d.dia ** 2) / 4e6 : (d.width * d.height) / 1e6, v = d.q / 3600 / A;
+      assert.ok(v <= (d.system === 'exhaust' ? 10.1 : 5.1) && Math.abs(v - d.v) < 0.1, `${d.system} ${v}`);
+    }
+    // fresh air for the people, ten changes an hour out of the WC
+    assert.ok(D.fans.some((f) => f.kind === 'extract' && f.q >= 10 * 3 * 3.9 * 2.6));
+    const P = hvacPlan(D, { legendAt: [30000, 10000] });
+    assert.ok(P.entities.length > 40 && P.entities.every((e) => !JSON.stringify(e).includes('null')), unit);
+    // two floors in one bill: twice the units and the pipes
+    const sum = (Q, re) => Q.rows.filter((r) => re.test(r.item)).reduce((t, r) => t + r.q, 0), one = hvacQuantities(D), two = hvacQuantities(joinHvac([D, { ...D, name: 'T4' }]));
+    assert.ok(sum(one, /^Điều hòa/) === D.units.length && sum(two, /^Điều hòa/) === 2 * D.units.length && Math.abs(sum(two, /^Ống đồng/) - 2 * sum(one, /^Ống đồng/)) < 1, unit);
+  }
+  // the size of a duct: the height kept, the speed under the limit
+  assert.deepEqual([ductSize(900, 5, { hMax: 250 }), ductSize(3600, 5, { hMax: 250 })].map((x) => (x.width * x.height * 5 * 3600) / 1e6 >= 900), [true, true]);
+  // the loads as a live sheet: area x BTU
+  const L = loadSheet(hvacDesign({ rooms: FLOOR }));
+  assert.ok(L.rows.some((r) => r?.[3]?.f === 'B5*C5'));
+  // units of the power plan are kept where they do; others are named
+  const W = hvacDesign({ rooms: [FLOOR[2]], wall: [{ room: 'PHÒNG HỌP', at: [17000, 9900], rot: 270, btu: 9000 }] });
+  assert.ok(W.warnings.some((w) => /mặt bằng điện vẽ 1 x 9000/.test(w)));
+});
+
+test('routes: names in one space share it out, an open stair takes its well', () => {
+  const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], size = (l) => l.rooms.map((r) => [r.name, Math.round(areaOf(r.poly) * 100) / 100]);
+  const hall = [[200, 7250], [2550, 7250], [2550, 5050], [4800, 5050], [4800, 10950], [200, 10950]];
+  const a = shareSpaces([{ name: 'SẢNH', poly: hall, at: [3700, 6000] }, { name: 'CẦU THANG', poly: hall, at: [1500, 9000], stair: true }, { name: 'KHO', poly: rect(0, 0, 2000, 2000), at: [1000, 1000] }], [[200, 7250, 2700, 10950]]);
+  assert.deepEqual(size(a), [['SẢNH', 12.72], ['CẦU THANG', 9.25], ['KHO', 4]]);
+  assert.deepEqual(a.shared, [{ names: ['SẢNH', 'CẦU THANG'], stair: 'CẦU THANG' }]);
+  // no wall along the well: 3.7 m and the 150 mm of its foot past the wall
+  assert.equal(Math.round(a.rooms[0].open.reduce((s, [p, q]) => s + Math.hypot(q[0] - p[0], q[1] - p[1]), 0)), 3850);
+  // living and dining in one space, a stair by the wall between them: halfway between the names, nothing counted twice
+  const big = rect(0, 0, 5000, 12000), b = shareSpaces([{ name: 'KHÁCH', poly: big, at: [2500, 2000] }, { name: 'BẾP', poly: big, at: [2500, 9500] }], [[0, 5000, 2500, 8000]]);
+  assert.ok(Math.abs(size(b).reduce((s, [, v]) => s + v, 0) - 52.5) < 0.05, JSON.stringify(size(b)));
+  // one name round an open stair keeps its area; a stair in the middle leaves a hole: the outline as it was
+  const c = shareSpaces([{ name: 'KHÁCH', poly: big, at: [2500, 2000] }], [[0, 5000, 2500, 8000]]).rooms[0];
+  assert.deepEqual([Math.round(c.m2), areaOf(c.poly)], [60, 52.5]);
+  assert.deepEqual(shareSpaces([{ name: 'KHÁCH', poly: big, at: [2500, 2000] }], [[1000, 5000, 3500, 8000]]).rooms[0].poly, big);
+  assert.equal(withoutBoxes(big, [[0, 5000, 5000, 8000]]), null);
+  assert.equal(withoutBoxes([[0, 0], [5000, 0], [4000, 3000]], [[0, 0, 1000, 1000]]), null);
+});
+
+test('routes: a network cut where lines meet, the load on every piece, the way round a stair', () => {
+  const N = pipeNet([0, 0], [[[0, 0], [10000, 0]], [[4000, 0], [4000, 3000]], [[10000, 0], [10000, 2000]]], [{ p: [4000, 3000], q: 2 }, { p: [10000, 2000], q: 5 }]);
+  assert.deepEqual(N.edges.map((e) => [e.L, e.q]).sort((a, b) => a[0] - b[0] || a[1] - b[1]), [[2000, 5], [3000, 2], [4000, 7], [6000, 5]]);
+  assert.deepEqual([...new Set(N.fittings.map((f) => f.kind))].sort(), ['elbow', 'tee']);
+  const room = [[0, 0], [10000, 0], [10000, 10000], [0, 10000]], stair = [[3000, 0], [7000, 0], [7000, 6000], [3000, 6000]];
+  const path = router({ rooms: [room], avoid: [stair] })([1000, 1000], [9000, 1200]);
+  assert.ok(path.slice(1).every((p, i) => { for (let k = 0; k <= 40; k++) if (inside([path[i][0] + ((p[0] - path[i][0]) * k) / 40, path[i][1] + ((p[1] - path[i][1]) * k) / 40], stair)) return false; return true; }), JSON.stringify(path));
 });
 
 test('English sets: codes, decimal marks and texts in English; room names of both languages; marks', async () => {
@@ -3094,6 +4137,165 @@ test('English sets: codes, decimal marks and texts in English; room names of bot
   }
 });
 
+test('structure: the columns the plan draws are columns of the frame, free ones with their beams', () => {
+  const walls = (x, y) => [{ points: [[0, 0], [x, 0], [x, y], [0, y]], closed: true, thickness: 200 }];
+  const plan = (x, y, columns) => ({ floors: [1, 2, 3].map((n) => ({ name: `TẦNG ${n}`, height: 3600, walls: walls(x, y), columns })) });
+  const at = (R, p) => R.columns.find((c) => Math.hypot(c.at[0] - p[0], c.at[1] - p[1]) < 1);
+  const foot = (R) => R.columns.filter((c) => c.foot).reduce((s, c) => s + c.R, 0);
+  const spans = (R) => R.slabs[1].members.map((m) => m.supports.slice(1).map((u, i) => Math.round(u - m.supports[i])).join('+')).sort();
+  // on the long walls, off their axis: on the axis, the span halved, a beam across
+  const A = structuralCalc({ spec: plan(15600, 7800, [{ at: [7800, 60], size: [400, 400] }, { at: [7800, 7740], size: [400, 400] }, { at: [3000, 3000], size: 100 }]) });
+  assert.deepEqual(spans(A), ['7800', '7800', '7800', '7800+7800', '7800+7800']);
+  assert.deepEqual([at(A, [7800, 0])?.first ?? at(A, [7800, 0]).size, A.columns.length], [[400, 400], 6]);
+  // one in the middle: beams both ways, continuous over it; it takes about a quarter of the floors
+  const wide = structuralCalc({ spec: plan(14000, 14000, []) }), B = structuralCalc({ spec: plan(14000, 14000, [{ at: [7000, 7000], diameter: 500 }]) });
+  assert.deepEqual(spans(B), ['14000', '14000', '14000', '14000', '7000+7000', '7000+7000']);
+  assert.ok(at(B, [7000, 7000]).R > foot(B) * 0.15 && at(B, [7000, 7000]).size[0] >= 500, JSON.stringify(at(B, [7000, 7000]).size));
+  assert.ok(Math.abs(foot(B) / foot(wide) - 1) < 0.05, `${foot(B)} / ${foot(wide)}: the same floors`);
+  // a full frame: nine columns, every beam 7 m, alike corners
+  const C = structuralCalc({ spec: { ...plan(14000, 14000, undefined), grids: { x: [0, 7000, 14000], y: [0, 7000, 14000] }, grid_columns: { size: [400, 400] } } });
+  assert.equal(C.columns.length, 9, C.columns.map((c) => c.name).join(' '));
+  assert.ok(Math.abs(at(C, [0, 0]).R - at(C, [14000, 14000]).R) < 1);
+  // at a corner: that corner's column; given: false leaves them out
+  assert.equal(structuralCalc({ spec: plan(8000, 6000, [{ at: [110, 110], size: [220, 220] }]) }).columns.length, 4);
+  assert.equal(structuralCalc({ spec: plan(14000, 14000, [{ at: [7000, 7000], size: 500 }]), column: { given: false } }).columns.length, 4);
+});
+
+test('structure: an L-shaped slab without a beam at the inner corner loses no load, and says so', () => {
+  const L = [[0, 0], [9000, 0], [9000, 4000], [5000, 4000], [5000, 9000], [0, 9000]];
+  const plan = (columns) => ({ floors: [1, 2].map((n) => ({ name: `TẦNG ${n}`, height: 3600, walls: [{ points: L, closed: true, thickness: 200 }], columns })) });
+  const load = (S) => S.members.reduce((s, m) => s + m.true.reduce((a, x, j) => a + (x.g + x.p) * m.span[j], 0), 0);
+  const A = structuralCalc({ spec: plan([]) }), roof = (R) => R.slabs.find((s) => s.kind === 'roof');
+  assert.ok(A.warnings.some((w) => /20 m² of slab at \(2500, 2000\) without beams on opposite sides/.test(w)), A.warnings.join('; '));
+  // the same slab with beams from the inner corner: the same load; every piece has bars
+  const B = structuralCalc({ spec: { ...plan([]), grids: { x: [0, 5000, 9000], y: [0, 4000, 9000] } } });
+  assert.ok(!B.warnings.some((w) => /opposite sides/.test(w)));
+  // (shorter spans make lighter beams: a few per cent)
+  assert.ok(Math.abs(load(roof(A)) / load(roof(B)) - 1) < 0.05, `${load(roof(A))} / ${load(roof(B))} kN`);
+  assert.deepEqual([roof(A).loads.cells.length, roof(A).loads.strays.length, roof(B).loads.cells.length, roof(B).loads.strays.length], [2, 1, 3, 0]);
+});
+
+// ---- what a SketchUp file holds beside its pieces: walls, ceiling, elevation, doors (a made-up room)
+const poly = (kind, layer, points, closed = true) => ({ type: 'polyline', kind, points, closed, layer });
+const sq = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+const roomWalls = () => ({
+  cut_at: 1200, lines: { wall: 2, column: 1, door: 1 },
+  openings: [{ kind: 'door', name: 'Khung cửa', at: [5000, -50], rotation: 0, width: 1000, thickness: 100, height: 2200, leaf: 900 }],
+  entities: [poly('wall', 'A-WALL', sq(-100, -100, 6100, 4100)), poly('wall', 'A-WALL', sq(0, 0, 6000, 4000)), poly('column', 'S-COLS', sq(2900, 1900, 3100, 2100)), poly('door', 'A-DOOR', sq(4550, -60, 5450, -20))],
+});
+const roomCeiling = () => ({
+  entities: [poly('ceiling', 'A-CLNG', sq(0, 0, 6000, 4000)), poly('ceiling', 'A-CLNG', [[4500, 1000], [1500, 1000]], false)],
+  levels: [{ height: 2700, area_m2: 18, at: [5238, 2413], room: 750 }, { height: 2400, height_max: 2700, area_m2: 6, at: [1500, 2500], room: 900 }], level_layer: 'A-ANNO-SYMB',
+});
+
+test('a SketchUp file: its kind, its walls with their hatch, turned and moved as the pieces are', () => {
+  assert.deepEqual([fileKind({}), fileKind({ ceiling: {} }), fileKind({ ceiling: {}, view: { look: 90 } })], ['plan', 'ceiling', 'elevation']);
+  assert.deepEqual([90, 0, 270, 180, 45, -90, 'x'].map(lookName), ['A', 'B', 'C', 'D', '45°', 'C', null]);
+  assert.deepEqual(unknownParts({ unit: 'mm', symbols: [], building: {}, roof: { a: 1 }, extra: [], how_to: 'x' }), ['roof']);
+  const L = modelLines({ building: roomWalls() }, { scale: 50 });
+  assert.deepEqual([L.building.length, L.hatches.length, L.counts, L.dropped, L.unread], [4, 2, { wall: 2, column: 1, door: 1 }, 0, 0]);
+  // the wall is hatched between its two faces, not over the room, and not over the door the model did not cut out
+  const gap = L.hatches[0].boundaries[2];
+  assert.ok(L.uncut === 1 && hasPt(gap, [4500, -99], 0.01) && hasPt(gap, [5500, -1], 0.01), JSON.stringify(gap));
+  // the model cuts the wall at the door: nothing to leave out
+  const cut = roomWalls();
+  cut.entities[0].points = [[4500, -100], [4500, 0], [0, 0], [0, 4000], [6000, 4000], [6000, 0], [5500, 0], [5500, -100], [6100, -100], [6100, 4100], [-100, 4100], [-100, -100]];
+  cut.entities.splice(1, 1);
+  const C = modelLines({ building: cut }, {});
+  assert.deepEqual([C.uncut, C.hatches[0].boundaries.length], [0, 1]);
+  assert.deepEqual([L.hatches[0].layer, L.hatches[0].boundaries.length - 1, L.hatches[1].layer, L.hatches[1].pattern], ['A-WALL-PATT', 2, 'S-COLS-PATT', 'SOLID']);
+  assert.equal(modelLines({ building: roomWalls() }, { hatch: false }).hatches.length, 0);
+  // the same turn and shift as the pieces: a quarter turn, then the offset
+  const R = modelLines({ building: roomWalls() }, { offset: [1000, 500], rotation: 90, layers: { 'A-WALL': 'KT-TUONG' } });
+  assert.ok(hasPt(R.building[1].points, [1000, 6500], 0.01) && R.building[1].layer === 'KT-TUONG' && R.hatches[0].layer === 'A-WALL-PATT', JSON.stringify(R.building[1]));
+  assert.deepEqual([R.doors[0].at, R.doors[0].rotation, R.doors[0].leaf], [[1050, 5500], 90, 900]);
+  const odd = modelLines({ building: { unread: 3, entities: [{ type: 'spline', points: [[0, 0], [1, 1]] }, { type: 'polyline', points: [[0, 0], [0, 0]] }, poly('glass', undefined, [[0, 0], [900, 0]], false)] } });
+  assert.deepEqual([odd.dropped, odd.building.length, odd.building[0].layer, odd.unread], [2, 1, 'A-WALL', 3]);
+});
+
+test('closed outlines as regions: a wall round two rooms, a pier in one of them, two walls apart', () => {
+  const r = regionsOf([sq(0, 0, 10000, 5000), sq(100, 100, 4900, 4900), sq(5000, 100, 9900, 4900), sq(6000, 2000, 6400, 2400), sq(20000, 0, 20200, 3000)]);
+  assert.deepEqual(r.map((x) => x.length), [3, 1, 1]);
+});
+
+test('heights of a ceiling: "+2700", a slope as a range, a slab named, clear of the lines and the texts', () => {
+  const L = modelLines({ ceiling: roomCeiling() }, {});
+  assert.deepEqual(L.levels.map((l) => l.text), ['+2700', '+2400~+2700']);
+  const slab = modelLines({ ceiling: { levels: [{ height: 3200, slab: true, at: [0, 0], room: 900 }, { height: 0, at: [0, 0], room: 900 }, { at: [0, 0] }] } }, { lang: 'en' }).levels;
+  assert.deepEqual(slab.map((l) => l.text), ['+3200 (SLAB)', '±0']);
+  const H = heightTexts(L.levels, 50);
+  assert.deepEqual([H.entities.map((e) => e.at), H.left_out], [[[5238, 2413], [1500, 2500]], []]);
+  // a lamp and a text at the place: the height moves off them, inside its room
+  const lamp = [[5188, 2363], [5288, 2363], [5288, 2463], [5188, 2463], [5188, 2363]];
+  const M = heightTexts(L.levels, 50, { lines: [lamp], hard: [[1200, 2400, 1800, 2600]] });
+  assert.equal(M.entities.length, 2);
+  const [m, k] = M.entities, w = measured(m.text, m.height) / 2;
+  assert.ok(m.at[1] - m.height / 2 >= 2463 || m.at[1] + m.height / 2 <= 2363 || m.at[0] - w >= 5288 || m.at[0] + w <= 5188, JSON.stringify(m));
+  assert.ok(Math.hypot(m.at[0] - 5238, m.at[1] - 2413) <= 750 && (k.at[1] - k.height / 2 >= 2600 || k.at[1] + k.height / 2 <= 2400), JSON.stringify(k));
+  // drawn again: a height stays where it was written, also when a text came near it
+  const again = heightTexts(L.levels, 50, { lines: [lamp], hard: [[5000, 2000, 5500, 3000]], before: M.entities.map(lineRow) });
+  assert.deepEqual(again.entities[0].at, m.at);
+  // no room: left out and named
+  assert.equal(heightTexts([{ ...L.levels[0], room: 60 }], 50).left_out[0].height, '+2700');
+});
+
+test('the lines of a view follow the model: only those that changed, edits by hand kept', () => {
+  const specs = (d) => { const L = modelLines({ building: d, ceiling: roomCeiling() }, {}); return [...L.hatches, ...L.building, ...L.ceiling, ...heightTexts(L.levels, 50).entities]; };
+  const now = specs(roomWalls()), before = now.map(lineRow);
+  // as AutoCAD gives them back
+  const live = now.map((e, i) => {
+    const h = { handle: `H${i}`, type: e.type === 'polyline' ? 'LWPOLYLINE' : e.type.toUpperCase(), layer: e.layer };
+    if (e.type === 'text') return { ...h, text: e.text, at: [...e.at, 0] };
+    const pts = (e.boundaries ?? [e.points]).flat(), xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    return e.type === 'hatch' ? { ...h, bounds: { min: [Math.min(...xs), Math.min(...ys), 0], max: [Math.max(...xs), Math.max(...ys), 0] } } : { ...h, points: e.points, closed: e.closed, vertices: e.points.length };
+  });
+  const same = linesUpdate({ before, live, now });
+  assert.deepEqual([same.draw.length, same.erase.length, same.changes, same.edited, same.missing], [0, 0, { same: now.length, added: 0, removed: 0 }, 0, 0]);
+  // the column goes in the model: its outline and its hatch, nothing else
+  const less = roomWalls();
+  less.entities = less.entities.filter((e) => e.kind !== 'column');
+  const u = linesUpdate({ before, live, now: specs(less) });
+  assert.deepEqual([u.draw.length, u.erase.map((h) => live.find((e) => e.handle === h).layer).sort()], [0, ['S-COLS', 'S-COLS-PATT']]);
+  // by hand: a wall face erased and the door changed; the model did not touch them
+  const hand = live.filter((e) => e.points?.[0][0] !== -100).map((e) => (e.layer === 'A-DOOR' ? { ...e, points: sq(0, 0, 1, 1) } : e));
+  const k = linesUpdate({ before, live: hand, now }), d = linesUpdate({ before, live: hand, now, hand: 'discard' });
+  assert.deepEqual([k.draw.length, k.erase.length, k.edited], [0, 0, 2]);
+  assert.deepEqual([d.draw.length, d.erase.length], [2, 1]);
+  // the model takes away a line that was changed by hand: it stays, and is told
+  const gone = roomWalls();
+  gone.entities = gone.entities.filter((e) => e.kind !== 'door');
+  assert.deepEqual((({ erase, missing }) => [erase.length, missing])(linesUpdate({ before, live: hand, now: specs(gone) })), [0, 1]);
+});
+
+test('doors of the model as the types of a schedule: near sizes together, own tags kept, one count per door', () => {
+  const door = (x, width, height, more = {}) => ({ kind: 'door', at: [x, 0], rotation: 0, width, height, thickness: 100, ...more });
+  const T = modelDoorTypes([{ name: 'Tầng 1', doors: [door(0, 900, 2200, { leaf: 800 }), door(2000, 904, 2198), door(4000, 1600, 2200), door(6000, 700, 2100, { name: 'D1 Cửa WC' })] }, { name: 'Tầng 2', doors: [door(0, 900, 2200)] }]);
+  assert.deepEqual(T.types.map((t) => [t.tag, t.type, t.w, t.count, [...t.floors.entries()]]), [
+    ['D2', 'door', 900, 3, [['Tầng 1', 2], ['Tầng 2', 1]]], ['D3', 'double_door', 1600, 1, [['Tầng 1', 1]]], ['D1', 'door', 700, 1, [['Tầng 1', 1]]]]);
+  assert.ok(T.assumed.some((a) => /D3/.test(a.item) && a.value === 'two leaves') && T.pieces.length === 5);
+  // a wide frame with one wide leaf is a single door
+  assert.equal(modelDoorTypes([{ doors: [door(0, 1200, 2200, { leaf: 1100 })] }]).types[0].type, 'door');
+  // the tag of a door stands off the wall: beside a door of a vertical wall, over or under one of a horizontal wall
+  const side = (rotation) => { const q = modelDoorTypes([{ doors: [door(0, 900, 2200, { rotation })] }]).pieces, t = pieceTags(q, 50, { across: true }).entities.find((e) => e.type === 'block').at; return [Math.abs(t[0]) > 50, Math.abs(t[1]) > 50]; };
+  assert.deepEqual([side(0), side(90)], [[false, true], [true, false]]);
+  const S = doorSchedule({ types: T.types, scale: 50 });
+  assert.deepEqual(S.rows.map((r) => [r.tag, r.size, r.count]).sort(), [['D1', '700x2100', 1], ['D2', '900x2200', 3], ['D3', '1600x2200', 1]]);
+  const v = (id, kind, name, doors, entities = 5) => ({ id, tool: 'insert_plan_symbols', entities, args: { name }, extra: { kind, doors } });
+  const sets = doorSets([v('a', 'plan', 'T1', [door(0, 900, 2200)]), v('b', 'plan', 'T1b', [door(10, 900, 2200), door(5000, 900, 2200)]), v('c', 'ceiling', 'T1', [door(20000, 900, 2200)]), v('d', 'plan', 'T0', [door(9000, 900, 2200)], 0)]);
+  assert.deepEqual(sets.map((s) => [s.id, s.doors.length]), [['a', 1], ['b', 1]]);
+  assert.deepEqual(doorSets([v('c', 'ceiling', 'T1', [door(0, 900, 2200)])]).map((s) => s.id), ['c']);
+});
+
+test('the frame of an elevation: floor line at its floor, title under it', () => {
+  const f = frameOf({ kind: 'elevation', box: [0, 100, 5000, 2700], floor: 0, title: 'MẶT ĐỨNG A - BẾP', scale: 50, lang: 'vi' });
+  assert.deepEqual(f[0].points, [[-500, 0], [5500, 0]]);
+  assert.ok(f.filter((e) => e.type === 'text').every((e) => e.at[1] < 0) && f.some((e) => e.text === 'MẶT ĐỨNG A - BẾP') && f.every((e) => ['polyline', 'text'].includes(e.type)));
+  assert.deepEqual(frameOf({ kind: 'plan', box: [0, 0, 1, 1], title: '', scale: 50 }), []);
+  // each file is a view of its own
+  assert.equal(viewId('insert_plan_symbols', { seen: 'plan' }), 'insert_plan_symbols');
+  assert.equal(viewId('insert_plan_symbols', { name: 'Bếp', seen: 'elevation', look: 'A' }), 'insert_plan_symbols:name=Bếp,seen=elevation,look=A');
+});
+
 // ---- smoke test: the bundled server starts, lists its tools and reports a clear error without AutoCAD
 async function smoke() {
   const entry = path.join(ROOT, 'dist', 'bundle', 'server', 'index.mjs');
@@ -3131,8 +4333,9 @@ async function smoke() {
     const list = await rpc('tools/list', {});
     assert.ok(list.result, list.error?.message);
     const names = list.result.tools.map((t) => t.name);
-    assert.equal(names.length, 84, names.join(','));
-    for (const t of ['swarm_rebuild', 'swarm_status', 'swarm_stop', 'draw_plan','screenshot', 'install_autocad_bridge', 'quantity_takeoff', 'draw_electrical_plan', 'draw_plumbing_plan', 'plumbing_calc', 'measure_model', 'verify_quantities', 'list_views', 'standardize_layers', 'close_drawing', 'read_plan', 'revision_cloud', 'compare_drawings', 'stretch_entities', 'replace_text', 'convert_vietnamese_text', 'describe_drawing', 'check_annotations', 'list_texts', 'update_texts', 'clean_drawing', 'describe_folder', 'manage_images', 'retitle_view', 'update_title_blocks', 'lighting_calc']) assert.ok(names.includes(t));
+    assert.equal(names.length, 98, names.join(','));
+    assert.ok(names.includes('insert_plan_symbols'));
+    for (const t of ['swarm_rebuild', 'swarm_status', 'swarm_stop', 'draw_plan', 'screenshot', 'install_autocad_bridge', 'quantity_takeoff', 'draw_electrical_plan', 'draw_plumbing_plan', 'plumbing_calc', 'measure_model', 'verify_quantities', 'list_views', 'standardize_layers', 'close_drawing', 'read_plan', 'revision_cloud', 'compare_drawings', 'stretch_entities', 'replace_text', 'convert_vietnamese_text', 'describe_drawing', 'check_annotations', 'list_texts', 'update_texts', 'clean_drawing', 'describe_folder', 'manage_images', 'retitle_view', 'update_title_blocks', 'lighting_calc', 'draw_key_plan', 'draw_detail_callout', 'import_pdf', 'retype_pdf_text', 'furniture_schedule', 'draw_cable_tray_plan', 'cable_tray_schedule']) assert.ok(names.includes(t));
     const ping = await rpc('tools/call', { name: 'ping', arguments: {} });
     assert.equal(ping.result.isError, true);
     assert.match(ping.result.content[0].text, /Cannot connect to AutoCAD/);
@@ -3143,7 +4346,16 @@ async function smoke() {
     const dry = await rpc('tools/call', { name: 'draw_plan', arguments: { walls: [{ points: [[0, 0], [4000, 0]] }], dry_run: true } });
     const dr = JSON.parse(dry.result.content[0].text);
     assert.equal(dr.drawn, false);
-    assert.deepEqual(dr.assumed.map((a) => a.item), ['walls.thickness', 'walls.material']);
+    assert.deepEqual(dr.assumed.map((a) => a.item), ['walls.thickness (outer walls)', 'walls.material']);
+    // a drawing call that would assume values draws nothing: it returns them for the user to confirm first
+    const gate = await rpc('tools/call', { name: 'draw_plan', arguments: { walls: [{ points: [[0, 0], [4000, 0]] }] } });
+    const gr = JSON.parse(gate.result.content[0].text);
+    assert.ok(gr.confirm_first && gr.drawn === false && gr.assumed.length === 2 && /confirmed: true/.test(gr.next), gate.result.content[0].text);
+    // confirmed: true goes on to draw (here: no AutoCAD to draw in); every value given: nothing to confirm
+    const go = await rpc('tools/call', { name: 'draw_plan', arguments: { walls: [{ points: [[0, 0], [4000, 0]] }], confirmed: true } });
+    assert.match(go.result.content[0].text, /Cannot connect to AutoCAD/);
+    const full = await rpc('tools/call', { name: 'draw_plan', arguments: { walls: [{ points: [[0, 0], [4000, 0]], thickness: 200, material: 'brick' }] } });
+    assert.match(full.result.content[0].text, /Cannot connect to AutoCAD/);
     const dryEl = await rpc('tools/call', { name: 'draw_elevation', arguments: { dry_run: true } });
     assert.ok(JSON.parse(dryEl.result.content[0].text).assumed.some((a) => a.item === 'roofs'));
     const dryB = await rpc('tools/call', { name: 'draw_plan', arguments: { ...TOWN, dry_run: true } });
@@ -3151,6 +4363,342 @@ async function smoke() {
     assert.deepEqual(db.floors.map((f) => f.level), [0, 3600, 6900], dryB.result.content[0].text.slice(0, 300));
   } finally {
     child.kill();
+  }
+}
+
+// ---- the update of furniture blocks through the server, against a stand-in for the bridge: a drawing kept in memory
+async function standIn() {
+  const os = await import('node:os'), fsp = await import('node:fs/promises'), net = await import('node:net');
+  const dwg = { ents: new Map(), blocks: new Map(), views: new Map(), rooms: {}, next: 1, log: [] };
+  const wild = (p) => new RegExp(`^${p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, 'i');
+  const run = (cmd, p) => {
+    dwg.log.push(cmd);
+    if (cmd === 'ping') return { bridge: '1.9.0' };
+    if (cmd === 'drawing_info') return { units: 'mm', ltscale: 1, model_space_entities: dwg.ents.size, extents: { min: [0, 0], max: [20000, 20000] } };
+    if (cmd === 'view_list') {
+      const live = {};
+      for (const e of dwg.ents.values()) if (e.view) live[e.view] = { entities: (live[e.view]?.entities ?? 0) + 1, bounds: { min: [0, 0], max: [1, 1] } };
+      return { views: [...dwg.views].map(([key, meta]) => ({ key, meta })), live, values: {} };
+    }
+    if (cmd === 'list_blocks') return { blocks: [...dwg.blocks].map(([name, b]) => ({ name, description: b.description })) };
+    if (cmd === 'query_entities') {
+      const l = [...dwg.ents.values()].filter((e) => (!p.types || p.types.includes(e.type)) && (!p.block_names || p.block_names.some((n) => wild(n).test(e.name))) && (!p.views || p.views.includes(e.view))
+        && (!p.layers || p.layers.some((n) => wild(n).test(e.layer))) && (!p.window || !(e.points ?? (e.at ? [e.at] : [])).length || (e.points ?? [e.at]).some((q) => q[0] >= p.window[0][0] && q[0] <= p.window[1][0] && q[1] >= p.window[0][1] && q[1] <= p.window[1][1])));
+      return { matched: l.length, returned: l.length, entities: l };
+    }
+    if (cmd === 'define_blocks') {
+      const defined = [], kept = [];
+      for (const b of p.blocks) if (dwg.blocks.has(b.name) && !b.replace) kept.push(b.name); else { dwg.blocks.set(b.name, b); defined.push(b.name); }
+      return { defined, kept };
+    }
+    // the outlines of rooms, measured by AutoCAD: given by the test (dwg.rooms)
+    if (cmd === 'draw_plan' && p.rooms_only) return { rooms: p.rooms.map((r) => ({ name: r.name, points: dwg.rooms[r.name] })) };
+    if (cmd === 'draw_entities' || cmd === 'draw_plan') {
+      const v = p.view;
+      let cleared = 0;
+      if (v?.erase) for (const [h, e] of dwg.ents) if (e.view === v.id) cleared += dwg.ents.delete(h) ? 1 : 0;
+      for (const h of v?.adopt ?? []) dwg.ents.get(h).view = v.id;
+      for (const e of p.entities ?? []) {
+        const h = (dwg.next++).toString(16).toUpperCase();
+        dwg.ents.set(h, { ...e, handle: h, type: e.type === 'block' ? 'INSERT' : e.type.toUpperCase(), ...(e.type === 'block' ? { scale: [e.scale[0] ?? e.scale, e.scale[1] ?? e.scale, 1] } : {}), view: v?.id });
+      }
+      let erased = 0;
+      for (const h of p.erase ?? []) erased += dwg.ents.delete(h) ? 1 : 0;
+      if (v?.meta) dwg.views.set(v.id, v.meta);
+      return { count: (p.entities ?? []).length, ...(erased ? { erased } : {}), results: [], bounds: { min: [0, 0], max: [1, 1] }, view: { id: v?.id, ...(v?.erase ? { erased: cleared } : {}) } };
+    }
+    throw new Error(`stand-in: ${cmd}`);
+  };
+  const srv = net.createServer((s) => {
+    let b = '';
+    s.on('error', () => {});
+    s.on('data', (d) => {
+      b += d;
+      const i = b.indexOf('\n');
+      if (i < 0) return;
+      const m = JSON.parse(b.slice(0, i));
+      let out;
+      try { out = { ok: true, result: run(m.cmd, m.params) }; } catch (e) { out = { ok: false, error: e.message }; }
+      s.end(`${JSON.stringify({ id: m.id, ...out })}\n`);
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'acadmcp-'));
+  const file = path.join(dir, 'plan.json');
+  const child = spawn(process.execPath, [path.join(ROOT, 'dist', 'bundle', 'server', 'index.mjs')], { env: { ...process.env, AUTOCAD_MCP_PORT: String(srv.address().port) }, stdio: ['pipe', 'pipe', 'inherit'] });
+  const waiters = new Map();
+  let buf = '', id = 0;
+  child.stdout.on('data', (d) => {
+    buf += d;
+    for (let i; (i = buf.indexOf('\n')) >= 0; buf = buf.slice(i + 1)) {
+      const m = JSON.parse(buf.slice(0, i));
+      waiters.get(m.id)?.(m);
+    }
+  });
+  const rpc = (method, params) => new Promise((resolve) => {
+    waiters.set(++id, resolve);
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+  });
+  const tool = async (name, args) => {
+    const r = await rpc('tools/call', { name, arguments: args });
+    const t = r.result.content.find((c) => c.type === 'text').text;
+    return r.result.isError ? { error: t } : JSON.parse(t);
+  };
+  await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+  child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+  const close = async () => {
+    child.kill();
+    srv.close();
+    await fsp.rm(dir, { recursive: true, force: true });
+  };
+  return { dwg, dir, file, fsp, tool, close };
+}
+
+async function updateFlow() {
+  const { dwg, dir, file, fsp, tool, close } = await standIn();
+  const box = (w, d) => [{ type: 'polyline', points: [[0, 0], [w, 0], [w, d], [0, d]], closed: true, layer: '0' }];
+  const save = (symbols, instances) => fsp.writeFile(file, JSON.stringify({ unit: 'mm', symbols, instances }));
+  const chair = { name: 'CHAIR', label: 'Ghế', size: [600, 600, 900], base: [0, 0], entities: box(600, 600) }, desk = { name: 'DESK', label: 'Bàn', size: [1400, 700, 750], base: [0, 0], entities: box(1400, 700) };
+  const put = (symbol, x, y) => ({ symbol, at: [x, y], rotation: 0, scale: [1, 1], layer: 'A-FURN' });
+  const at = () => [...dwg.ents.values()].filter((e) => e.type === 'INSERT').map((e) => `${e.name}@${e.at.map(Math.round).join(',')}`).sort();
+  try {
+    await save([chair, desk], [put('CHAIR', 0, 0), put('CHAIR', 1000, 0), put('DESK', 0, 2000)]);
+    const align = { model: [[0, 0], [5000, 0]], plan: [[1000, 1000], [6000, 1000]] };
+    const a = await tool('insert_plan_symbols', { json_path: file, align });
+    assert.equal(a.drawn, 3, JSON.stringify(a));
+    assert.deepEqual(at(), ['SU-CHAIR@1000,1000', 'SU-CHAIR@2000,1000', 'SU-DESK@1000,3000']);
+    assert.equal(a.view.id, 'insert_plan_symbols');
+    // the same call again: nothing is drawn twice
+    const b = await tool('insert_plan_symbols', { json_path: file, align });
+    assert.ok(b.drawn === 0 && b.already_there === 3 && dwg.ents.size === 3, JSON.stringify(b));
+    // the model and the drawing agree
+    const c = await tool('insert_plan_symbols', { json_path: file, update: true });
+    assert.ok(c.drawn === 0 && c.changes.none, JSON.stringify(c));
+    // the model: a chair moved, the desk deeper (its block changes, not its place), a chair new; by hand: the first chair moved
+    const hand = [...dwg.ents.values()].find((e) => e.at[0] === 1000 && e.name === 'SU-CHAIR');
+    hand.at = [1200, 1100];
+    await save([chair, { ...desk, size: [1400, 800, 750], entities: box(1400, 800) }], [put('CHAIR', 0, 0), put('CHAIR', 1500, 0), put('DESK', 0, 2000), put('CHAIR', 4000, 0)]);
+    const n = dwg.log.length;
+    const dry = await tool('insert_plan_symbols', { json_path: file, update: true, dry_run: true });
+    assert.ok(dry.changes.moved.count === 1 && dry.changes.added.count === 1 && !dwg.log.slice(n).some((x) => /^d(raw_e|efine)/.test(x)), JSON.stringify(dry));
+    const u = await tool('insert_plan_symbols', { json_path: file, update: true });
+    assert.deepEqual([u.drawn, u.erased, u.changes.reshaped, u.kept_edits.moved_by_hand.count], [2, 1, ['SU-DESK'], 1], JSON.stringify(u));
+    assert.deepEqual(at(), ['SU-CHAIR@1200,1100', 'SU-CHAIR@2500,1000', 'SU-CHAIR@5000,1000', 'SU-DESK@1000,3000']);
+    assert.ok(dwg.ents.has(hand.handle), 'the piece moved by hand is the same entity');
+    assert.equal(dwg.blocks.get('SU-DESK').entities[0].points[2][1], 800);
+    // pieces a version without views drew (no record): taken in, not doubled
+    dwg.views.clear();
+    for (const e of dwg.ents.values()) { delete e.view; if (e === hand) e.at = [1000, 1000]; }
+    const o = await tool('insert_plan_symbols', { json_path: file, align, update: true });
+    assert.ok(o.drawn === 0 && /4 pieces drawn earlier/.test(o.view.note) && [...dwg.ents.values()].every((e) => e.view === 'insert_plan_symbols'), JSON.stringify(o));
+    // the same, with a kind the model no longer has beside them (goes) and another floor of the same blocks (stays)
+    dwg.views.clear();
+    for (const e of dwg.ents.values()) delete e.view;
+    const add = (h, name, x, y) => dwg.ents.set(h, { ...hand, handle: h, name, at: [x, y] });
+    add('F1', 'SU-LAMP', 3000, 2000);
+    add('F2', 'SU-CHAIR', 90000, 1000);
+    const f = await tool('insert_plan_symbols', { json_path: file, align, update: true });
+    assert.ok(f.erased === 1 && f.changes.removed.pieces[0].name === 'SU-LAMP' && !dwg.ents.has('F1') && dwg.ents.has('F2') && f.warnings.some((w) => /1 inserts of the same blocks/.test(w)), JSON.stringify(f));
+    dwg.ents.delete('F2');
+    // the schedule counts them, keeps its codes, and compares
+    const s = await tool('furniture_schedule', { compare_with: { rows: [{ name: 'ghe', qty: 4 }, { name: 'Bàn', qty: 1 }] } });
+    assert.deepEqual(s.rows.map((r) => [r.code, r.description, r.qty]), [['FN-01', 'Ghế', 3], ['FN-02', 'Bàn', 1]], JSON.stringify(s));
+    assert.deepEqual([s.comparison.agree, s.comparison.rows[0].difference], [1, -1]);
+    // the tray plan keeps its description: the bill is made from the drawing
+    const t = await tool('draw_cable_tray_plan', { trays: [{ system: 'power', path: [[0, 0], [9000, 0]] }], circuits: [{ id: 'S', kind: 'socket', blocks: ['SU-CHAIR'] }] });
+    assert.ok(t.confirm_first && t.assumed.length > 5 && t.circuits[0].points === 3, JSON.stringify([t.confirm_first, t.circuits, t.error]));
+    const t2 = await tool('draw_cable_tray_plan', { trays: [{ system: 'power', path: [[0, 0], [9000, 0]] }], circuits: [{ id: 'S', kind: 'socket', blocks: ['SU-CHAIR'] }], confirmed: true });
+    assert.ok(t2.count > 20 && !t2.error, JSON.stringify(t2).slice(0, 400));
+    // over a drawing by others: its texts keep the labels off, on the first drawing too
+    const label = () => [...dwg.ents.values()].find((e) => e.type === 'TEXT' && e.view && /^MÁNG CÁP ĐIỆN 100x100, ĐÁY/.test(e.text));
+    const free = label();
+    dwg.ents.set('T0', { handle: 'T0', type: 'TEXT', text: 'SẢNH', bounds: { min: [free.at[0] - 400, free.at[1] - 150], max: [free.at[0] + 400, free.at[1] + 150] } });
+    for (const [h, e] of dwg.ents) if (e.view === t2.view.id) dwg.ents.delete(h);
+    dwg.views.delete(t2.view.id);
+    await tool('draw_cable_tray_plan', { trays: [{ system: 'power', path: [[0, 0], [9000, 0]] }], circuits: [{ id: 'S', kind: 'socket', blocks: ['SU-CHAIR'] }], confirmed: true });
+    assert.ok(Math.abs(label().at[0] - free.at[0]) + Math.abs(label().at[1] - free.at[1]) > 200, `the tray label lies on a text: ${JSON.stringify([free.at, label().at])}`);
+    // changed: only what is given anew
+    const t3 = await tool('draw_cable_tray_plan', { options: { ceiling: 2600 }, update: true });
+    assert.ok(t3.view?.id === 'draw_cable_tray_plan' && t3.view.replaced > 20 && t3.circuits[0].points === 3 && t3.trays[0].length_m === 9, JSON.stringify(t3).slice(0, 600));
+    const q = await tool('cable_tray_schedule', { xlsx_path: path.join(dir, 'bill'), csv_path: path.join(dir, 'bill') });
+    assert.ok(q.quantities?.some((r) => /Máng cáp 100x100 có nắp: 10 m -> 5 thanh/.test(r)) && q.plan_view === 'draw_cable_tray_plan' && /bill\.xlsx$/.test(q.xlsx), JSON.stringify(q).slice(0, 600));
+  } finally {
+    await close();
+  }
+}
+
+// ---- the walls, the ceiling, an elevation and the doors of a SketchUp model through the server
+async function modelFlow() {
+  const { dwg, dir, fsp, tool, close } = await standIn();
+  const box = (w, d) => [{ type: 'polyline', points: sq(0, 0, w, d), closed: true, layer: '0' }];
+  const sym = (name, w, d) => ({ name, label: name, size: [w, d, 900], base: [0, 0], entities: box(w, d) });
+  const put = (symbol, x, y, layer = 'A-FURN') => ({ symbol, at: [x, y], rotation: 0, scale: [1, 1], layer });
+  const save = async (name, data) => { const f = path.join(dir, `${name}.json`); await fsp.writeFile(f, JSON.stringify({ unit: 'mm', ...data })); return f; };
+  const of = (id) => [...dwg.ents.values()].filter((e) => e.view === id);
+  try {
+    const furniture = { symbols: [sym('CHAIR', 600, 600)], instances: [put('CHAIR', 1000, 1000), put('CHAIR', 3500, 3000)] };
+    const plan = await save('plan', { ...furniture, building: roomWalls(), roof: { faces: 3 } });
+    const dry = await tool('insert_plan_symbols', { json_path: plan, dry_run: true });
+    assert.ok(dry.drawn === 0 && dry.building.wall === 2 && dry.layers.includes('A-WALL-PATT') && /roof/.test(dry.not_drawn.unknown), JSON.stringify(dry));
+    const a = await tool('insert_plan_symbols', { json_path: plan });
+    assert.deepEqual([a.drawn, a.pieces, a.building, a.doors, a.view.id], [8, 2, { wall: 2, column: 1, door: 1 }, 1, 'insert_plan_symbols'], JSON.stringify(a));
+    assert.ok(a.warnings.some((x) => /^1 doors stand in walls/.test(x)), JSON.stringify(a.warnings));
+    // the walls under the furniture
+    const order = of(a.view.id).map((e) => e.type);
+    assert.ok(order.indexOf('INSERT') > order.lastIndexOf('POLYLINE') && order[0] === 'HATCH', order.join());
+    // the ceiling: beside the plan, with its walls, heights and a title; not a second time
+    const lights = { symbols: [sym('LAMP', 90, 90)], instances: [put('LAMP', 500, 500, 'E-LITE'), put('LAMP', 5500, 500, 'E-LITE')] };
+    const ceiling = await save('ceiling', { ...lights, building: roomWalls(), ceiling: roomCeiling() });
+    const c = await tool('insert_plan_symbols', { json_path: ceiling });
+    assert.deepEqual([c.shows, c.ceiling, c.title, c.view.id], ['ceiling', { lines: 2, heights: 2 }, 'MẶT BẰNG TRẦN', 'insert_plan_symbols:seen=ceiling'], JSON.stringify(c));
+    assert.ok(c.placed.offset[0] > 20000 && of(c.view.id).every((e) => !e.points || e.points[0][0] > 20000) && of(c.view.id).some((e) => e.text === '+2700'), JSON.stringify(c.placed));
+    const c2 = await tool('insert_plan_symbols', { json_path: ceiling });
+    assert.ok(c2.drawn === 0 && c2.already_there === c.view.id, JSON.stringify(c2));
+    // two elevations of one look, each with its room; the pieces hidden are told; it cannot be aligned to the plan
+    const wall = { symbols: [sym('CHAIR_EN', 600, 900)], instances: [put('CHAIR_EN', 1000, 0)], view: { look: 90, origin: [0, 0] }, hidden_pieces: [{ id: 7, symbol: 'DESK_EN' }] };
+    const north = await save('north', wall);
+    const e = await tool('insert_plan_symbols', { json_path: north, name: 'Phòng họp' }), e2 = await tool('insert_plan_symbols', { json_path: north, name: 'Phòng ăn', at: [50000, 0] });
+    assert.deepEqual([e.title, e.not_drawn.hidden_pieces.count, e.view.id, e2.extent.slice(0, 2)], ['MẶT ĐỨNG A - Phòng họp', 1, 'insert_plan_symbols:name=Phòng họp,seen=elevation,look=A', [50000, 0]], JSON.stringify(e));
+    assert.match((await tool('insert_plan_symbols', { json_path: north, align: { model: [[0, 0]], plan: [[0, 0]] } })).error, /elevation/);
+    // a block of the same name with another shape in the second room: a block of its own; the first keeps its shape
+    const trimmed = await save('north2', { ...wall, symbols: [{ ...sym('CHAIR_EN', 600, 900), entities: box(300, 900) }] });
+    const e3 = await tool('insert_plan_symbols', { json_path: trimmed, name: 'Phòng ngủ', at: [70000, 0] });
+    assert.ok(e3.own_blocks['SU-CHAIR_EN'] === 'SU-CHAIR_EN.2' && of(e3.view.id).some((x) => x.name === 'SU-CHAIR_EN.2') && dwg.blocks.get('SU-CHAIR_EN').entities[0].points[1][0] === 600, JSON.stringify(e3));
+    const e4 = await tool('insert_plan_symbols', { json_path: trimmed, name: 'Phòng ngủ', update: true });
+    assert.ok(e4.drawn === 0 && e4.changes.none, JSON.stringify(e4));
+    // its shape changes in the model: its own block follows, the other room's does not
+    await save('north2', { ...wall, symbols: [{ ...sym('CHAIR_EN', 600, 900), entities: box(400, 900) }] });
+    await tool('insert_plan_symbols', { json_path: trimmed, name: 'Phòng ngủ', update: true });
+    assert.deepEqual(['SU-CHAIR_EN', 'SU-CHAIR_EN.2'].map((n) => dwg.blocks.get(n).entities[0].points[1][0]), [600, 400]);
+    // nothing changed: nothing drawn, each file finds its own view
+    for (const [f, name] of [[plan], [ceiling], [north, 'Phòng họp']]) {
+      const n = await tool('insert_plan_symbols', { json_path: f, ...(name ? { name } : {}), update: true });
+      assert.ok(n.drawn === 0 && n.changes.none && !n.kept_edits, JSON.stringify(n));
+    }
+    // the model: the column gone, a chair moved; the ceiling lower in one place
+    const next = roomWalls();
+    next.entities = next.entities.filter((x) => x.kind !== 'column');
+    await save('plan', { ...furniture, instances: [put('CHAIR', 1000, 1000), put('CHAIR', 4000, 3000)], building: next });
+    const u = await tool('insert_plan_symbols', { json_path: plan, update: true });
+    assert.deepEqual([u.drawn, u.erased, u.changes.moved.count, u.changes.lines.removed, u.not_drawn], [1, 3, 1, 2, undefined], JSON.stringify(u));
+    const low = roomCeiling();
+    low.levels[0].height = 2600;
+    await save('ceiling', { ...lights, building: roomWalls(), ceiling: low });
+    const w = await tool('insert_plan_symbols', { json_path: ceiling, update: true });
+    assert.deepEqual([w.drawn, w.erased, of(c.view.id).filter((x) => /^[+]/.test(x.text)).map((x) => x.text).sort()], [1, 1, ['+2400~+2700', '+2600']], JSON.stringify(w));
+    // the furniture is counted on the plan only
+    const s = await tool('furniture_schedule', {});
+    assert.ok(s.pieces === 2 && s.warnings.some((x) => /^5 pieces of ceiling plans and elevations/.test(x)), JSON.stringify(s));
+    assert.equal((await tool('furniture_schedule', { views: [e.view.id], draw: false })).pieces, 1);
+    // the doors of the model, once though the ceiling plan has them too; asked first, then drawn with their tags
+    const q = await tool('draw_door_schedule', {});
+    assert.ok(q.confirm_first && q.types.length === 1 && q.types[0].count === 1 && q.assumed.some((x) => /opens/.test(x.item)), JSON.stringify(q));
+    const t = await tool('draw_door_schedule', { tags: true, confirmed: true });
+    assert.deepEqual([t.types[0].tag, t.types[0].size, t.tags.drawn, t.from], ['D1', '1000x2200', 1, 'the SketchUp model (insert_plan_symbols)'], JSON.stringify(t));
+    const wide = roomWalls();
+    wide.openings.push({ ...wide.openings[0], at: [1000, -50] });
+    await save('plan', { ...furniture, building: wide });
+    assert.match((await tool('insert_plan_symbols', { json_path: plan, update: true })).to_update, /draw_door_schedule with update/);
+    assert.equal((await tool('draw_door_schedule', { update: true, confirmed: true })).types[0].count, 2);
+    assert.equal((await tool('draw_door_schedule', { json_path: plan, dry_run: true })).types[0].count, 2);
+    // a plan that has its walls: only the furniture, and the reason; asked for, the walls too
+    for (const v of [...dwg.views.keys()]) { for (const [h, x] of dwg.ents) if (x.view === v) dwg.ents.delete(h); dwg.views.delete(v); }
+    dwg.ents.set('W1', { handle: 'W1', type: 'LWPOLYLINE', layer: 'KT-TUONG', points: [[0, 0], [6000, 0]], at: [0, 0] });
+    const p = await tool('insert_plan_symbols', { json_path: plan });
+    assert.ok(p.drawn === 2 && /KT-TUONG/.test(p.not_drawn.building), JSON.stringify(p));
+    const p2 = await tool('insert_plan_symbols', { json_path: plan, update: true });
+    assert.ok(p2.drawn === 0 && p2.changes.none && p2.not_drawn.building, JSON.stringify(p2));
+    const p3 = await tool('insert_plan_symbols', { json_path: plan, update: true, parts: ['pieces', 'building'] });
+    assert.ok(p3.drawn === 6 && !p3.not_drawn, JSON.stringify(p3));
+    // the ceiling over that plan, though a lamp is in both; not a second time
+    const both = await save('both', { ...furniture, ceiling: roomCeiling() });
+    const o = await tool('insert_plan_symbols', { json_path: both, offset: [0, 0] });
+    assert.ok(o.drawn === 6 && String(o.placed.offset) === '0,0' && !o.title && !o.already_there, JSON.stringify(o));
+    assert.equal((await tool('insert_plan_symbols', { json_path: both, offset: [0, 0] })).already_there, 2);
+    // a file with walls and no furniture is drawn too
+    const bare = await save('bare', { symbols: [], instances: [], building: roomWalls() });
+    const b = await tool('insert_plan_symbols', { json_path: bare, name: 'Tầng 2', offset: [0, 30000] });
+    assert.ok(b.drawn === 6 && b.pieces === 0, JSON.stringify(b));
+    // files that are not what they should be: said in words, never as a fault of the code
+    for (const v of [null, [], 'x', 5, {}, { building: null }, { building: { openings: [null, { at: [0] }] } }]) {
+      const f = path.join(dir, 'odd.json');
+      await fsp.writeFile(f, JSON.stringify(v));
+      for (const t of ['insert_plan_symbols', 'draw_door_schedule']) {
+        const r = await tool(t, { json_path: f, dry_run: true });
+        assert.match(r.error ?? '', v && typeof v === 'object' && !Array.isArray(v) ? /no symbols and instances|lists no doors/ : /is not a file of SketchUp MCP/, `${t} ${JSON.stringify(v)}: ${JSON.stringify(r)}`);
+      }
+    }
+    const odd = await tool('insert_plan_symbols', { json_path: await save('odd', { ...furniture, view: {}, hidden_pieces: [null, {}, { symbol: 'B' }] }), dry_run: true });
+    assert.equal(odd.not_drawn?.hidden_pieces?.count, 3, JSON.stringify(odd));
+  } finally {
+    await close();
+  }
+}
+
+// ---- air conditioning and fire protection through the server: over outlines, on the plan of a building, their bills
+async function servicesFlow() {
+  const { dwg, dir, tool, close } = await standIn();
+  const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  const rooms = [{ name: 'VĂN PHÒNG', points: rect(0, 0, 9000, 7000) }, { name: 'PHÒNG HỌP', points: rect(9100, 0, 14000, 7000) }, { name: 'HÀNH LANG', points: rect(0, 7100, 14000, 9000) }, { name: 'WC NAM', points: rect(0, 9100, 3000, 12000) }];
+  const views = () => [...dwg.views.keys()].sort();
+  const count = (block) => [...dwg.ents.values()].filter((e) => e.type === 'INSERT' && new RegExp(block).test(e.name)).length;
+  try {
+    // over a drawing by others: asks first, draws when confirmed, changes in place
+    const a = await tool('draw_hvac_plan', { rooms, name: 'T3' });
+    assert.ok(a.confirm_first && a.assumed.length > 5 && !dwg.ents.size, JSON.stringify(a).slice(0, 500));
+    const b = await tool('draw_hvac_plan', { rooms, name: 'T3', height: 3900, confirmed: true });
+    const slab = () => [...dwg.ents.values()].filter((e) => /\+3780/.test(e.text ?? '')).length;
+    assert.ok(slab(), 'the slab from the height given');
+    assert.ok(b.count > 40 && b.view.id === 'draw_hvac_plan:name=T3,mode=all', JSON.stringify([b.count, b.view, b.error]));
+    const c = await tool('draw_hvac_plan', { name: 'T3', options: { unit: 'ducted' }, update: true, confirmed: true });
+    assert.ok(c.view?.replaced === b.count && count('AM_TRAN') >= 2, JSON.stringify(c).slice(0, 700));
+    assert.ok(slab(), 'the height given before stays');
+    const q = await tool('hvac_schedule', { name: 'T3', csv_path: path.join(dir, 'ac'), xlsx_path: path.join(dir, 'ac') });
+    assert.ok(q.plan_views?.[0] === 'draw_hvac_plan:name=T3,mode=all' && q.quantities.length > 10 && /ac\.xlsx$/.test(q.xlsx) && /ac\.csv$/.test(q.csv) && !q.confirm_first, JSON.stringify(q).slice(0, 700));
+    assert.ok(q.quantities.some((r) => /ống gió/i.test(r)), q.quantities.join('; '));
+    // fire: two sheets of one floor, one bill of what was drawn; not required for the use given: nothing drawn
+    const exits = [[7000, 9000]];
+    const f = await tool('draw_fire_plan', { rooms, exits, name: 'T3', confirmed: true });
+    assert.ok(f.alarm?.smoke >= 4 && f.view.id === 'draw_fire_plan:name=T3,mode=alarm', JSON.stringify(f).slice(0, 700));
+    await tool('draw_fire_plan', { rooms, exits, name: 'T3', mode: 'escape', confirmed: true });
+    const g = await tool('fire_schedule', { name: 'T3' });
+    assert.deepEqual(g.systems, ['alarm', 'escape'], JSON.stringify(g).slice(0, 500));
+    const none = await tool('draw_fire_plan', { rooms, exits, mode: 'water', occupancy: 'house', storeys: 3, area: 200, building_height: 11, confirmed: true });
+    assert.match(none.error ?? '', /neither sprinklers nor hose/);
+    // a missing outline, a room twice named otherwise: said in words
+    assert.match((await tool('draw_hvac_plan', { rooms: [{ name: 'A' , points: rect(0, 0, 4000, 4000) }, { name: 'B' }] })).error, /rooms\[1\] B: give points/);
+    // on the plan of a building: a floor beside it, the bill of the whole building
+    dwg.rooms = { 'PHÒNG KHÁCH': rect(200, 200, 4800, 9800), 'PHÒNG NGỦ': rect(200, 200, 4800, 4800), 'SÂN THƯỢNG': rect(2750, 200, 4800, 9800) };
+    const h = await tool('draw_hvac_plan', { plan: TOWN, floor: 2, mode: 'ac', confirmed: true });
+    assert.ok(!h.error && h.offset && h.count > 60 && h.view.id === 'draw_hvac_plan:floor=2,mode=ac', JSON.stringify(h).slice(0, 700));
+    assert.match((await tool('draw_hvac_plan', { plan: TOWN })).error, /the building has floors/);
+    dwg.views.clear();
+    const all = await tool('hvac_schedule', { plan: TOWN, draw: false, confirmed: true });
+    const e = await tool('electrical_calc', { plan: TOWN, draw: false, confirmed: true });
+    // one bedroom unit in both sets; the living room is too large for one wall unit: two here, and the power plan is named
+    assert.ok(all.quantities.some((r) => /treo tường 18000 .*: 3 bộ/.test(r)) && e.quantities.some((r) => /treo tường 18000 .*: 1 bộ/.test(r)), `${all.quantities[0]} / ${e.quantities.join('; ')}`);
+    assert.ok(all.warnings.filter((x) => /mặt bằng điện/.test(x)).length === 1 && /PHÒNG KHÁCH: ở đây 2 x 18000 BTU\/h, mặt bằng điện vẽ 1 x 24000/.test(all.warnings.join()), JSON.stringify(all.warnings));
+    const w = await tool('fire_schedule', { plan: TOWN, draw: false, confirmed: true, occupancy: 'house' });
+    // a small house needs neither alarm nor sprinklers: extinguishers and signs, and only what they assume; asked for: all of it
+    assert.deepEqual([w.systems, w.required?.alarm, w.assumed.some((x) => /đầu báo|sprinkler|vòi/.test(x.item))], [['escape'], 'not required', false], JSON.stringify(w).slice(0, 700));
+    const w2 = await tool('fire_schedule', { plan: TOWN, draw: false, confirmed: true, systems: ['alarm', 'water', 'escape'] });
+    // a hall and its open stair measured as one outline: two parts, no device twice; said in the plan and in the services
+    const FL = { walls: [{ points: [[0, 0], [5000, 0], [5000, 9000], [0, 9000]], closed: true, thickness: 200 }], openings: [{ type: 'door', wall: 0, segment: 0, at: [3800, 0], width: 900 }], rooms: [{ name: 'SẢNH', at: [3800, 2000] }, { name: 'CẦU THANG', at: [1300, 6000] }], stairs: [{ type: 'u', region: [[100, 4000], [2600, 7700]], direction: 'up', turn: 'right' }] };
+    const HALL = { floors: [{ name: 'T1', height: 3300, ...FL }, { name: 'T2', height: 3300, ...FL }, { name: 'T3', height: 3300, ...FL, stairs: undefined }] };
+    dwg.rooms = { 'SẢNH': rect(100, 100, 4900, 8900), 'CẦU THANG': rect(100, 100, 4900, 8900) };
+    const fl = [];
+    for (const floor of [1, 2, 3]) fl.push(await tool('draw_fire_plan', { plan: HALL, floor, mode: 'water', confirmed: true }));
+    assert.ok(fl.every((x) => !x.error && x.assumed.some((q) => /một không gian: CẦU THANG là ô thang/.test(q.value))), JSON.stringify(fl).slice(0, 900));
+    // the riser stands at one place on every floor, against a wall and out of the well
+    const at = fl.map((x) => x.water.riser);
+    assert.ok(at.every((p) => String(p) === String(at[0])) && !(at[0][0] < 2600 && at[0][1] > 4000 && at[0][1] < 7700), JSON.stringify(at));
+    await tool('draw_fire_plan', { plan: HALL, floor: 1, mode: 'escape', confirmed: true });
+    const two = await tool('fire_schedule', { plan: HALL, draw: false, confirmed: true });
+    assert.deepEqual([two.systems, two.counted_without_plan], [['water', 'escape'], undefined], JSON.stringify(two).slice(0, 700));
+    assert.ok(!w2.error && w2.quantities.length > 12 && w2.quantities.some((r) => /sprinkler/i.test(r)), JSON.stringify(w2).slice(0, 900));
+    assert.ok(views().every((v) => /hvac|fire|calc/.test(v)), views().join());
+  } finally {
+    await close();
   }
 }
 
@@ -3163,11 +4711,15 @@ for (const [name, fn] of tests) {
     process.exitCode = 1;
   }
 }
-try {
-  await smoke();
-  passed++;
-} catch (e) {
-  console.error(`FAIL smoke test\n  ${e.stack}`);
-  process.exitCode = 1;
-}
-console.log(`${passed}/${tests.length + 1} tests passed`);
+// the tests through the server have a server each: side by side
+const flows = [['smoke test', smoke], ['update through the server', updateFlow], ['the model through the server', modelFlow], ['services through the server', servicesFlow]];
+await Promise.all(flows.map(async ([name, fn]) => {
+  try {
+    await fn();
+    passed++;
+  } catch (e) {
+    console.error(`FAIL ${name}\n  ${e.stack}`);
+    process.exitCode = 1;
+  }
+}));
+console.log(`${passed}/${tests.length + flows.length} tests passed`);

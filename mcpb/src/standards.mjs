@@ -28,6 +28,7 @@ const LAYER_TABLE = [
   ['A-WALL-FNSH', 30, 'Continuous', 0.35, true, 'Wall finish bands (interior plans)', 'Dải hoàn thiện tường (mặt bằng nội thất)', 'wall_finish'],
   ['A-FLOR-FIXT', 5, 'Continuous', 0.18, true, 'Sanitary fixtures', 'Thiết bị vệ sinh', 'fixture'],
   ['A-FURN', 8, 'Continuous', 0.18, true, 'Furniture', 'Nội thất', 'furniture'],
+  ['A-FURN-CUT', 7, 'Continuous', 0.35, true, 'Furniture and joinery cut at the plan height', 'Nét cắt đồ nội thất, đồ gỗ', 'furniture_cut'],
   ['A-FLOR-CASE', 30, 'Continuous', 0.25, true, 'Built-in joinery (casework)', 'Đồ gỗ đóng tại chỗ', 'casework'],
   ['A-CLNG', 7, 'Continuous', 0.25, true, 'Ceiling outlines and steps', 'Đường trần, giật cấp trần', 'ceiling'],
   ['A-CLNG-PATT', 8, 'Continuous', 0.09, true, 'Ceiling hatch', 'Hatch trần', 'ceiling_hatch'],
@@ -64,6 +65,9 @@ const MEP_LAYER_TABLE = [
   ['E-POWR-WIRE', 1, 'Continuous', 0.18, true, 'Power wiring', 'Dây dẫn ổ cắm, động lực', 'power_wire'],
   ['E-POWR-EQPM', 6, 'Continuous', 0.25, true, 'Electrical equipment: boards, air conditioners, water heaters, pumps', 'Thiết bị điện: tủ điện, điều hòa, bình nóng lạnh, bơm', 'elec_equipment'],
   ['E-COMM', 4, 'DASHED', 0.18, true, 'Data and TV outlets and cables', 'Điện nhẹ: mạng, truyền hình', 'comm'],
+  ['E-CABL-TRAY', 30, 'Continuous', 0.35, true, 'Power cable trays and trunking', 'Máng cáp, thang cáp điện', 'tray'],
+  ['E-COMM-TRAY', 4, 'Continuous', 0.35, true, 'Data cable trays', 'Máng cáp điện nhẹ', 'tray_data'],
+  ['E-CABL-SUPT', 8, 'Continuous', 0.18, true, 'Supports of cable trays', 'Giá đỡ máng cáp', 'tray_support'],
   ['E-GRND', 3, 'Continuous', 0.35, true, 'Earthing', 'Tiếp địa', 'earth'],
   ['E-ANNO-TEXT', 7, 'Continuous', 0.18, true, 'Electrical notes, circuit names, diagrams', 'Ghi chú điện, tên mạch, sơ đồ', 'elec_text'],
   ['P-DOMW-CWTR', 5, 'Continuous', 0.35, true, 'Cold water pipes', 'Ống cấp nước lạnh', 'cold_water'],
@@ -75,6 +79,22 @@ const MEP_LAYER_TABLE = [
   ['P-EQPM', 6, 'Continuous', 0.35, true, 'Plumbing equipment: tank, pump, septic tank, manholes', 'Thiết bị cấp thoát nước: bồn, bơm, bể tự hoại, hố ga', 'plumb_equipment'],
   ['P-UGND', 3, 'HIDDEN', 0.35, true, 'Pipes and tanks under the ground floor slab', 'Ống, bể ngầm dưới sàn tầng 1', 'underground'],
   ['P-ANNO-TEXT', 7, 'Continuous', 0.18, true, 'Plumbing notes, pipe names, diagrams', 'Ghi chú cấp thoát nước, ký hiệu ống, sơ đồ', 'plumb_text'],
+  ['M-EQPM', 6, 'Continuous', 0.35, true, 'Air conditioners, fans', 'Máy điều hòa, quạt', 'hvac_equipment'],
+  ['M-DIFF', 4, 'Continuous', 0.25, true, 'Diffusers, grilles, louvres', 'Miệng gió, louvre', 'air_terminal'],
+  ['M-DUCT-SUPL', 5, 'Continuous', 0.35, true, 'Supply ducts', 'Ống gió cấp lạnh', 'supply_duct'],
+  ['M-DUCT-RETN', 30, 'Continuous', 0.35, true, 'Return ducts', 'Ống gió hồi', 'return_duct'],
+  ['M-DUCT-OSA', 3, 'Continuous', 0.35, true, 'Fresh air ducts', 'Ống gió tươi', 'fresh_duct'],
+  ['M-DUCT-EXHS', 1, 'Continuous', 0.35, true, 'Extract ducts', 'Ống gió hút thải', 'exhaust_duct'],
+  ['M-RFPP', 2, 'Continuous', 0.35, true, 'Refrigerant pipes', 'Ống gas điều hòa', 'refrigerant'],
+  ['M-CNDS', 4, 'DASHED', 0.25, true, 'Condensate pipes', 'Ống nước ngưng', 'condensate'],
+  ['M-ANNO-TEXT', 7, 'Continuous', 0.18, true, 'Air conditioning and ventilation notes', 'Ghi chú điều hòa, thông gió', 'hvac_text'],
+  ['F-ALRM', 1, 'Continuous', 0.35, true, 'Fire alarm devices', 'Thiết bị báo cháy', 'fire_alarm'],
+  ['F-ALRM-WIRE', 1, 'DASHED', 0.25, true, 'Fire alarm wiring', 'Dây báo cháy', 'fire_wire'],
+  ['F-SPRN-HEAD', 1, 'Continuous', 0.35, true, 'Sprinkler heads', 'Đầu phun chữa cháy', 'sprinkler'],
+  ['F-SPRN-PIPE', 1, 'Continuous', 0.5, true, 'Sprinkler and hose pipes', 'Ống chữa cháy', 'fire_pipe'],
+  ['F-EQPM', 1, 'Continuous', 0.35, true, 'Hose cabinets, extinguishers', 'Tủ chữa cháy vách tường, bình chữa cháy', 'fire_equipment'],
+  ['F-EXIT', 3, 'Continuous', 0.35, true, 'Exit signs, emergency lights', 'Đèn chỉ dẫn thoát nạn, đèn sự cố', 'exit_light'],
+  ['F-ANNO-TEXT', 7, 'Continuous', 0.18, true, 'Fire protection notes', 'Ghi chú phòng cháy chữa cháy', 'fire_text'],
 ];
 
 const layerRow = (mep) => ([name, color, linetype, lineweight, plot, en, vi, role]) => ({ name, color, linetype, lineweight, plot, en, vi, role, mep });
@@ -82,6 +102,17 @@ export const LAYERS = [...LAYER_TABLE.map(layerRow(false)), ...MEP_LAYER_TABLE.m
 
 /** Standard layer name by role (wall, door, dims...). */
 export const ROLE = Object.fromEntries(LAYERS.map((l) => [l.role, l.name]));
+
+/** What the designs of several floors assumed ([{name, assumed}]), once where they say the same. */
+export function joinAssumed(list) {
+  const seen = new Map();
+  for (const D of list) for (const a of D.assumed) {
+    const k = `${a.item}|${a.value}`;
+    if (!seen.has(k)) seen.set(k, { ...a, at: [] });
+    seen.get(k).at.push(D.name);
+  }
+  return [...seen.values()].map(({ at, ...a }) => (at.length === list.length || !at[0] ? a : { ...a, item: `${at.join(', ')}: ${a.item}` }));
+}
 
 /** Layer specs for setup_layers / layer_styles in the user's language (mep: also the electrical and plumbing layers). */
 export function layerSpecs(language = 'vi', mep = true) {
@@ -153,7 +184,7 @@ export function titleBlock({ paper = 'A3', orientation = 'landscape', info = {},
   if (!base) throw new Error(`paper must be one of ${Object.keys(PAPERS).join(', ')}`);
   const [W, H] = orientation === 'portrait' ? [base[1], base[0]] : base;
   const small = String(paper).toUpperCase() === 'A4';
-  // the vertical strip of Vietnamese construction sets on landscape A3 and larger, the bottom block otherwise
+  // the vertical strip of Vietnamese construction sets by default (every paper), the bottom block when asked
   if ((style ?? 'strip') === 'strip') return stripTitleBlock({ paper, orientation, info, language, W, H });
   const left = small ? 10 : 20;
   const m = small ? 5 : 10;
@@ -164,12 +195,15 @@ export function titleBlock({ paper = 'A3', orientation = 'landscape', info = {},
   const e = [];
   const attributes = [];
   const values = {};
+  const fit = {};
   const rect = (x0, y0, x1, y1, lw) => e.push({ type: 'rectangle', from: [x0, y0], to: [x1, y1], layer: '0', ...(lw ? { lineweight: lw } : {}) });
   const line = (x0, y0, x1, y1) => e.push({ type: 'line', from: [x0, y0], to: [x1, y1], layer: '0' });
   const label = (x, y, s) => e.push({ type: 'text', at: [x, y], text: s, height: 1.8, layer: '0', style: TEXT_STYLE });
-  const value = (x, y, tag, prompt, s, h = 2.5, align = 'left') => {
+  // every value has the width of its cell (fit): a longer one is narrowed by the bridge to stay inside
+  const value = (x, y, tag, prompt, s, h = 2.5, align = 'left', width) => {
     attributes.push({ tag, prompt, at: [x, y], height: h, align, style: TEXT_STYLE });
     values[tag] = s === undefined || s === null ? '' : String(s);
+    if (width) fit[tag] = width;
   };
 
   rect(0, 0, W, H, 0.09); // trim edge
@@ -190,29 +224,29 @@ export function titleBlock({ paper = 'A3', orientation = 'landscape', info = {},
   line(c0[1], ys[0], c0[1], ys[1]);
   line(c0[2], ys[0], c0[2], ys[1]);
   label(c0[0] + 2, ys[1] - 3.5, T.number);
-  value(c0[0] + 2, ys[0] + 2.5, 'SO_BAN_VE', T.number, info.number, 4);
+  value(c0[0] + 2, ys[0] + 2.5, 'SO_BAN_VE', T.number, info.number, 4, 'left', c0[1] - c0[0] - 4);
   label(c0[1] + 2, ys[1] - 3.5, T.revision);
-  value(c0[1] + 2, ys[0] + 2.5, 'LAN_SUA', T.revision, info.revision, 3.5);
+  value(c0[1] + 2, ys[0] + 2.5, 'LAN_SUA', T.revision, info.revision, 3.5, 'left', c0[2] - c0[1] - 4);
   label(c0[2] + 2, ys[1] - 3.5, T.sheet);
-  value(c0[2] + 2, ys[0] + 2.5, 'TO', T.sheet, info.sheet, 3.5);
+  value(c0[2] + 2, ys[0] + 2.5, 'TO', T.sheet, info.sheet, 3.5, 'left', c0[3] - c0[2] - 4);
   // Row 1: scale | date | drawn | checked
   const q = tbW / 4;
   for (let k = 1; k < 4; k++) line(x0 + k * q, ys[1], x0 + k * q, ys[2]);
   [[T.scale, 'TY_LE', info.scale], [T.date, 'NGAY', info.date], [T.drawn, 'THIET_KE', info.drawn_by], [T.checked, 'KIEM_TRA', info.checked_by]].forEach(([l, tag, v], k) => {
     label(x0 + k * q + 2, ys[2] - 3.2, l);
-    value(x0 + k * q + 2, ys[1] + 1.8, tag, l, v, 2.5);
+    value(x0 + k * q + 2, ys[1] + 1.8, tag, l, v, 2.5, 'left', q - 4);
   });
   // Row 2: drawing title (large)
   label(x0 + 2, ys[3] - 3.5, T.title);
-  value(x0 + 2, ys[2] + 3, 'TEN_BAN_VE', T.title, info.title, 5);
+  value(x0 + 2, ys[2] + 3, 'TEN_BAN_VE', T.title, info.title, 5, 'left', tbW - 4);
   // Row 3: project | client (always both cells, so one block serves every sheet)
   line(x0 + tbW * 0.6, ys[3], x0 + tbW * 0.6, ys[4]);
   label(x0 + 2, ys[4] - 3.5, T.project);
-  value(x0 + 2, ys[3] + 2, 'CONG_TRINH', T.project, info.project, 3.5);
+  value(x0 + 2, ys[3] + 2, 'CONG_TRINH', T.project, info.project, 3.5, 'left', tbW * 0.6 - 4);
   label(x0 + tbW * 0.6 + 2, ys[4] - 3.5, T.client);
-  value(x0 + tbW * 0.6 + 2, ys[3] + 2, 'CHU_DAU_TU', T.client, info.client, 2.5);
+  value(x0 + tbW * 0.6 + 2, ys[3] + 2, 'CHU_DAU_TU', T.client, info.client, 2.5, 'left', tbW * 0.4 - 4);
   // Row 4: company
-  value((x0 + x1) / 2, ys[4] + 3, 'CONG_TY', 'Công ty', info.company, 4, 'center');
+  value((x0 + x1) / 2, ys[4] + 3, 'CONG_TY', language === 'en' ? 'Company' : 'Công ty', info.company, 4, 'center', tbW - 4);
   // Free drawing area: inside the frame, above the title block on the right-hand part.
   const area = [[left + 5, top + 5], [W - m - 5, H - m - 5]];
   const areaFull = [[left + 5, m + 5], [x0 - 5, H - m - 5]];
@@ -221,7 +255,7 @@ export function titleBlock({ paper = 'A3', orientation = 'landscape', info = {},
   const areas = sz(areaFull) > sz(area) ? [areaFull, area] : [area, areaFull];
   const name = `MCP_KHUNG_TEN_${String(paper).toUpperCase()}_${orientation === 'portrait' ? 'DUNG' : 'NGANG'}${language === 'en' ? '_EN' : ''}`;
   const insert = {
-    type: 'block', name, at: [0, 0], layer, attributes: values,
+    type: 'block', name, at: [0, 0], layer, attributes: values, fit,
     def: { name, description: `Khung tên ${String(paper).toUpperCase()} ${orientation}`, entities: e, attributes },
   };
   return { entities: [insert], area: areas[0], areas, size: [W, H] };
@@ -330,6 +364,8 @@ export function drawingList({ sheets, at = [0, 0], scale = 50, item = '', lang =
   return {
     entities: [{
       type: 'table', at, title, rows, height: 2.5 * scale, row_height: 8 * scale, col_widths: [12, 26, 95, 18, 22, 30].map((w) => w * scale),
+      // the cells that are fields (number, name, scale of each sheet) align as the plain ones
+      col_align: ['center', 'left', 'left', 'center', 'center', 'left'],
       layer: ROLE.text, style: TEXT_STYLE,
     }],
   };
@@ -350,7 +386,86 @@ export const FIELD = {
   areaM2: (handles, lang = 'vi', dec = 2) => `%<\\AcExpr (${handles.map((h) => `%<\\AcObjProp Object({h:${h}}).Area>%`).join('+')})*0.000001 \\f "${numFormat(dec, lang)}">%`,
   /** A table formula (cell names A1...: column letter, row from 1 counting the title row). */
   formula: (expr, lang = 'vi', dec = 2) => `%<\\AcExpr (${expr}) \\f "${numFormat(dec, lang)}">%`,
+  /** A custom drawing property (DWGPROPS, Custom tab): the project data of the title blocks and the cover. */
+  prop: (name) => `%<\\AcVar CustomDP.${name}>%`,
+  /** The name of a layout (the sheet a callout points to): it follows the layout when it is renamed. */
+  layoutRef: (name) => `%<\\AcObjProp Object({layout:${encodeURIComponent(name)}}).Name \\f "%tc1">%`,
+  /** An attribute of the title block on a layout (its drawing name, its scale): the drawing list follows the sheets. */
+  sheetAttr: (layout, tag) => `%<\\AcObjProp Object({attr:${encodeURIComponent(layout)}:${encodeURIComponent(tag)}}).TextString>%`,
 };
+
+/**
+ * A detail callout (ký hiệu chỉ dẫn chi tiết) as Vietnamese and ISO sets draw it: a circle split by a line, the
+ * detail number above, the sheet it is drawn on below (sheetText: a field of that layout, or a plain text), and a
+ * leader from the circle to the place it details (to). Sizes in paper mm times the scale.
+ */
+export function detailCallout({ at, detail, sheetText, to = null, scale = 50, layer = ROLE.symbol }) {
+  const r = 5 * scale, h = 2.5 * scale, r2 = (v) => Math.round(v * 100) / 100;
+  const P = (p) => [r2(p[0]), r2(p[1])];
+  const out = [
+    { type: 'circle', center: P(at), radius: r2(r), layer },
+    { type: 'line', from: P([at[0] - r, at[1]]), to: P([at[0] + r, at[1]]), layer },
+    { type: 'text', text: String(detail), at: P([at[0], at[1] + r * 0.45]), height: r2(h), align: 'middle_center', layer, style: TEXT_STYLE },
+    { type: 'text', text: String(sheetText), at: P([at[0], at[1] - r * 0.45]), height: r2(h * 0.8), align: 'middle_center', layer, style: TEXT_STYLE },
+  ];
+  if (to) {
+    const d = [to[0] - at[0], to[1] - at[1]], L = Math.hypot(d[0], d[1]);
+    if (L > r * 1.2) out.push({ type: 'line', from: P([at[0] + (d[0] / L) * r, at[1] + (d[1] / L) * r]), to: P(to), layer });
+    out.push({ type: 'circle', center: P(to), radius: r2(0.6 * scale), layer });
+  }
+  return out;
+}
+
+/** The cell widths of the values of every title block these tools make, by block name: {NAME: {TAG: width}}. */
+export function titleBlockFits() {
+  const out = {};
+  for (const paper of Object.keys(PAPERS)) {
+    for (const orientation of ['landscape', 'portrait']) {
+      for (const language of ['vi', 'en']) {
+        for (const style of ['strip', 'bottom']) {
+          const ins = titleBlock({ paper, orientation, language, style }).entities[0];
+          if (ins.fit && Object.keys(ins.fit).length) out[ins.name] = ins.fit;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** Whether a value is already a field code. */
+export const isFieldCode = (v) => typeof v === 'string' && v.includes('%<\\');
+
+/**
+ * The project data a drawing keeps once, in its custom properties (named as the title block attributes that show it):
+ * the title blocks and the cover show them through fields, so a change made once (update_title_blocks project, or
+ * DWGPROPS in AutoCAD) reaches every sheet.
+ */
+export const PROJECT_PROPS = {
+  project: 'CONG_TRINH', location: 'DIA_DIEM', item: 'HANG_MUC', client: 'CHU_DAU_TU', client_address: 'DIA_CHI_CDT',
+  company: 'CONG_TY', company_address: 'DIA_CHI_TV', contractor: 'TONG_THAU', contract: 'SO_HD', phase: 'GIAI_DOAN',
+  chief: 'CHU_NHIEM', lead: 'CHU_TRI', drawn_by: 'THIET_KE', checked_by: 'KIEM_TRA',
+};
+
+/**
+ * The values to write in a title block or a cover: the project data given go to the drawing properties (changes, the
+ * ones the drawing already has unchanged), and every project item the drawing has becomes the field of its property;
+ * the others stay as given. have: the custom properties of the drawing (null: a bridge that keeps none, plain values).
+ * Returns {values, write: {PROP: value} to store first}.
+ */
+export function projectValues(given, have) {
+  const values = { ...(given || {}) };
+  delete values.fields;
+  if (!have || given?.fields === false) return { values, write: {} };
+  const write = {};
+  for (const [k, prop] of Object.entries(PROJECT_PROPS)) {
+    const v = values[k];
+    if (v === undefined || v === null || isFieldCode(v)) continue;
+    if (String(have[prop] ?? '') !== String(v)) write[prop] = String(v);
+  }
+  const after = { ...have, ...write };
+  for (const [k, prop] of Object.entries(PROJECT_PROPS)) if (String(after[prop] ?? '').trim()) values[k] = FIELD.prop(prop);
+  return { values, write };
+}
 
 const STRIP_TEXT = {
   vi: {
@@ -367,6 +482,13 @@ const STRIP_TEXT = {
     general: 'NOTE:', generalText: 'THE CONTRACTOR CHECKS ALL DIMENSIONS ON SITE AND REPORTS ANY CONFLICT TO THE DESIGNER.',
   },
 };
+
+/**
+ * The width of a line of Arial of height h (the height of its capitals), a little generous, measured on a plot: capitals and digits, small letters, spaces and marks
+ * each their own (the labels of the title strip mix both).
+ */
+export const textWidth = (s, h) => [...String(s).normalize('NFC')].reduce((w, ch) => w + (ch === ' ' ? 0.39 : /[0-9]/.test(ch) ? 0.78
+  : /[.,:;\-–()/]/.test(ch) ? 0.4 : ch !== ch.toUpperCase() ? 0.75 : 0.93), 0) * h;
 
 /** Two lines of at most n characters (whole words) for a long drawing name. */
 function twoLines(s, n) {
@@ -390,7 +512,12 @@ function stripTitleBlock({ paper, orientation, info, language, W, H }) {
   const x1 = W - m, x0 = x1 - sw, xm = (x0 + x1) / 2;
   const line = (a, b, c, d, lw) => e.push({ type: 'line', from: [a, b], to: [c, d], layer: '0', ...(lw ? { lineweight: lw } : {}) });
   const rect = (a, b, c, d, lw) => e.push({ type: 'rectangle', from: [a, b], to: [c, d], layer: '0', ...(lw ? { lineweight: lw } : {}) });
-  const label = (x, y, s, h = 1.6, align = 'left') => e.push({ type: 'text', at: [x, y], text: s, height: h, layer: '0', style: TEXT_STYLE, align });
+  // a label is narrowed to the width of its cell (width factor), as the values are by the bridge
+  const label = (x, y, s, h = 1.6, align = 'left', width = sw - 3) => {
+    const w = textWidth(s, h);
+    const wf = w > width ? Math.max(0.5, Math.floor((width / w) * 100) / 100) : 1;
+    e.push({ type: 'text', at: [x, y], text: s, height: wf < 0.5 + 1e-9 && w * 0.5 > width ? Math.round(h * (width / (w * 0.5)) * 100) / 100 : h, layer: '0', style: TEXT_STYLE, align, ...(wf < 1 ? { width_factor: wf } : {}) });
+  };
   // every value has the width of its cell: a longer one is narrowed by the bridge (fit) to stay inside
   const value = (x, y, tag, prompt, s, h = 2.2, align = 'left', width = sw - 3) => {
     attributes.push({ tag, prompt, at: [x, y], height: h, align, style: TEXT_STYLE });
@@ -417,9 +544,9 @@ function stripTitleBlock({ paper, orientation, info, language, W, H }) {
     line(c1, b, c1, t);
     line(c2, b, c2, t);
     line(x0, t - 7, x1, t - 7);
-    label(x0 + 5.5, t - 4.2, T.rev[0], 1.4, 'center');
-    label((c1 + c2) / 2, t - 4.2, T.rev[1], 1.4, 'center');
-    label(x1 - 6.5, t - 4.2, T.rev[2], 1.4, 'center');
+    label(x0 + 5.5, t - 4.2, T.rev[0], 1.4, 'center', c1 - x0 - 1.5);
+    label((c1 + c2) / 2, t - 4.2, T.rev[1], 1.4, 'center', c2 - c1 - 1.5);
+    label(x1 - 6.5, t - 4.2, T.rev[2], 1.4, 'center', x1 - c2 - 1.5);
     // the revisions given (info.revisions [{no, text, date}]) in the rows, the latest four
     const revs = Array.isArray(info.revisions) ? info.revisions.slice(-4) : [];
     for (let i = 1; i <= 4; i++) {
@@ -439,13 +566,15 @@ function stripTitleBlock({ paper, orientation, info, language, W, H }) {
   const block = (k, lbl, tag, prompt, v, h, tag2, prompt2, v2) => {
     const [b, t] = at[k];
     label(x0 + 1.5, t - 3, lbl);
-    value(xm, (b + t) / 2 + (tag2 ? 0.5 : -1.5), tag, prompt, v, h, 'center');
+    // one line under the label (the item row is low): clear of the label, accents included
+    value(xm, tag2 ? (b + t) / 2 + 0.5 : b + 1.6, tag, prompt, v, h, 'center');
     if (tag2) value(xm, b + 2.5, tag2, prompt2, v2, 1.6, 'center');
   };
-  block('client', T.client, 'CHU_DAU_TU', 'Chủ đầu tư', info.client, 2.4, 'DIA_CHI_CDT', 'Địa chỉ chủ đầu tư', info.client_address);
-  block('project', T.project, 'CONG_TRINH', 'Dự án', info.project, 2.8, 'DIA_DIEM', 'Địa điểm', info.location);
-  block('item', T.item, 'HANG_MUC', 'Hạng mục', info.item, 2.2);
-  block('consultant', T.consultant, 'CONG_TY', 'Tư vấn thiết kế', info.company, 2.8, 'DIA_CHI_TV', 'Địa chỉ tư vấn', info.company_address);
+  const en = language === 'en', pr = (vi, e) => (en ? e : vi);
+  block('client', T.client, 'CHU_DAU_TU', pr('Chủ đầu tư', 'Client'), info.client, 2.4, 'DIA_CHI_CDT', pr('Địa chỉ chủ đầu tư', 'Client address'), info.client_address);
+  block('project', T.project, 'CONG_TRINH', pr('Dự án', 'Project'), info.project, 2.8, 'DIA_DIEM', pr('Địa điểm', 'Location'), info.location);
+  block('item', T.item, 'HANG_MUC', pr('Hạng mục', 'Item'), info.item, 2.2);
+  block('consultant', T.consultant, 'CONG_TY', pr('Tư vấn thiết kế', 'Consultant'), info.company, 2.8, 'DIA_CHI_TV', pr('Địa chỉ tư vấn', 'Consultant address'), info.company_address);
   // the people who sign: a label and a name on the left, room for the signature on the right
   {
     const [b, t] = at.sign, xs = x0 + sw * 0.6;
@@ -453,7 +582,7 @@ function stripTitleBlock({ paper, orientation, info, language, W, H }) {
     [[T.chief, 'CHU_NHIEM', info.chief], [T.lead, 'CHU_TRI', info.lead], [T.drawn, 'THIET_KE', info.drawn_by], [T.checked, 'KIEM_TRA', info.checked_by]].forEach(([l, tag, v], i) => {
       const yt = t - 8 * i;
       if (i) line(x0, yt, x1, yt);
-      label(x0 + 1.5, yt - 2.6, l, 1.3);
+      label(x0 + 1.5, yt - 2.6, l, 1.3, 'left', sw * 0.6 - 3);
       value(x0 + 1.5, yt - 6.6, tag, l, v, 2, 'left', sw * 0.6 - 3);
     });
   }
@@ -467,9 +596,9 @@ function stripTitleBlock({ paper, orientation, info, language, W, H }) {
   const pair = (k, la, tagA, va, lb, tagB, vb, hb = 2.2) => {
     const [b, t] = at[k], xs = x0 + sw * 0.55;
     line(xs, b, xs, t);
-    label(x0 + 1.2, t - 2.4, la, 1.3);
+    label(x0 + 1.2, t - 2.4, la, 1.3, 'left', xs - x0 - 2.4);
     value(x0 + 1.2, b + 1.2, tagA, la, va, 2, 'left', xs - x0 - 2.4);
-    label(xs + 1.2, t - 2.4, lb, 1.3);
+    label(xs + 1.2, t - 2.4, lb, 1.3, 'left', x1 - xs - 2.4);
     value((xs + x1) / 2, b + 1.2, tagB, lb, vb, hb, 'center', x1 - xs - 2.4);
   };
   pair('contract', T.contract, 'SO_HD', info.contract, T.version, 'PHIEN_BAN', info.revision);

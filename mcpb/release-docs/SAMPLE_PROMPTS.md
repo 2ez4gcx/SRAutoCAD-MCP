@@ -2,7 +2,7 @@
 
 ## Setup / Cài đặt
 
-- Install the ACAD MCP Bridge in AutoCAD. / Cài ACAD MCP Bridge vào AutoCAD.
+- Install the SRAutoCAD MCP Bridge in AutoCAD. / Cài SRAutoCAD MCP Bridge vào AutoCAD.
 - Ping AutoCAD and tell me which drawing is open. / Ping AutoCAD, đang mở bản vẽ nào?
 
 ## From an image / Từ hình ảnh

@@ -5,7 +5,7 @@
 //   cuts   : one rectangle per opening, columns: column footprints
 //   rooms  : name + a point inside; the bridge measures the face the walls enclose (the area is never typed)
 //   entities: doors, windows, grids, columns, stairs, symbols and dimension chains (draw_entities specs)
-import { ROLE, TEXT_STYLE, dimStyleName } from './standards.mjs';
+import { ROLE, ROOM, TEXT_STYLE, dimStyleName, getDrawingLanguage, words } from './standards.mjs';
 import { blockName, sym, tagSym } from './symbols.mjs';
 
 const EPS = 1e-6;
@@ -159,6 +159,151 @@ export const arcLength = (a, b, bulge) => {
   return Math.abs(bulge) < 1e-9 ? c : (c / (2 * Math.sin(Math.abs(th) / 2))) * Math.abs(th);
 };
 
+const okPoint = (p) => Array.isArray(p) && p.length >= 2 && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1]));
+// the open spaces among the rooms: a wall facing one is an outer wall (a lightwell is open to the sky)
+const OPEN_TO_SKY = words('GIẾNG TRỜI', 'GIENG TROI', 'LIGHT ?WELLS?');
+const isOpenRoom = (name) => ROOM.outdoor.test(name) || OPEN_TO_SKY.test(name);
+const roleCache = new Map();
+
+/**
+ * Which walls stand on the outside of the building and which are partitions between rooms. The wall axes cut the plan
+ * into regions (a raster flood fill): a region is inside when it holds the name of an indoor room, outside when it
+ * reaches the edge of the plan, holds only open spaces (yard, balcony, terrace, lightwell) or is an unnamed region next
+ * to an outside one (the ring between a house and its fence, a roof terrace round a stair tower, a courtyard). A
+ * segment is outer when a point beside it lies outside; a wall is outer when one of its segments is. A plan without
+ * room names, or a room whose region leaks out (a gap left for a door), falls back to rays: a point 300 mm off the
+ * wall that sees out in two of the four directions. Returns ['outer' | 'partition'] by wall.
+ */
+export function wallRoles(spec) {
+  const rooms = (spec.rooms || []).filter((r) => okPoint(r?.at)).map((r) => ({ name: String(r.name ?? '').normalize('NFC'), at: [Number(r.at[0]), Number(r.at[1])] }));
+  const key = JSON.stringify([spec.walls ?? [], rooms]);
+  if (roleCache.has(key)) return roleCache.get(key);
+  const out = computeRoles(spec, rooms);
+  if (roleCache.size > 64) roleCache.delete(roleCache.keys().next().value);
+  roleCache.set(key, out);
+  return out;
+}
+
+function computeRoles(spec, rooms) {
+  const axes = (spec.walls || []).map((w) => {
+    // a wall the description has wrong is left to buildWalls to report
+    if (!Array.isArray(w?.points) || w.points.length < 2 || !w.points.every(okPoint)) return [];
+    const pts = w.points.map((p) => [Number(p[0]), Number(p[1])]);
+    if (w.closed && pts.length >= 3 && dist(pts[0], pts[pts.length - 1]) > EPS) pts.push(pts[0]);
+    const segs = [];
+    for (let i = 0; i + 1 < pts.length; i++) {
+      let a = pts[i];
+      for (const b of arcPoints(a, pts[i + 1], Number(w.bulges?.[i] ?? 0) || 0)) {
+        if (dist(a, b) >= 1) segs.push([a, b]);
+        a = b;
+      }
+    }
+    return segs;
+  });
+  const all = axes.flat();
+  if (!all.length) return axes.map(() => 'outer');
+  // ---- rays: does a ray from q in direction d (up to tMax times d) cross a wall axis?
+  const hits = (q, d, tMax = Infinity) => all.some(([a, b]) => {
+    const e = sub(b, a), den = d[0] * e[1] - d[1] * e[0];
+    if (Math.abs(den) < 1e-12) return false;
+    const w = sub(a, q);
+    const t = (w[0] * e[1] - w[1] * e[0]) / den, s = (w[0] * d[1] - w[1] * d[0]) / den;
+    return t > 1e-6 && t < tMax && s >= -1e-9 && s <= 1 + 1e-9;
+  });
+  const openAt = rooms.filter((r) => isOpenRoom(r.name)).map((r) => r.at);
+  const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  const raySees = (q) => DIRS.filter((d) => !hits(q, d)).length >= 2 || openAt.some((p) => !hits(q, sub(p, q), 1));
+  const sides = (a, b, off) => {
+    const d = unit(sub(b, a)), n = left(d);
+    return [0.25, 0.5, 0.75].map((f) => {
+      const m = add(a, mul(sub(b, a), f));
+      return [add(m, mul(n, off)), add(m, mul(n, -off))];
+    });
+  };
+  if (!rooms.length) return axes.map((segs) => (segs.some(([a, b]) => sides(a, b, 300).some(([p, q]) => raySees(p) || raySees(q))) ? 'outer' : 'partition'));
+  // ---- regions: the axes drawn on a raster, the cells between them flood-filled
+  const xs = all.flatMap(([a, b]) => [a[0], b[0]]), ys = all.flatMap(([a, b]) => [a[1], b[1]]);
+  const M = 1500, x0 = Math.min(...xs) - M, y0 = Math.min(...ys) - M;
+  const cell = Math.max(25, (Math.max(Math.max(...xs) - x0, Math.max(...ys) - y0) + M) / 800);
+  const nx = Math.ceil((Math.max(...xs) + M - x0) / cell) + 1, ny = Math.ceil((Math.max(...ys) + M - y0) / cell) + 1;
+  const grid = new Int32Array(nx * ny); // 0 free, -1 wall, >0 region
+  const ix = (x) => Math.floor((x - x0) / cell), iy = (y) => Math.floor((y - y0) / cell);
+  for (const [a, b] of all) {
+    // a little past each end: axes that should meet but stop a hair short do not leave a gap
+    const L = dist(a, b), d = unit(sub(b, a)), ext = Math.max(cell, 30);
+    const n = Math.ceil((L + 2 * ext) / (cell / 3));
+    for (let k = 0; k <= n; k++) {
+      const p = add(a, mul(d, -ext + (k * (L + 2 * ext)) / n));
+      const i = ix(p[0]), j = iy(p[1]);
+      if (i >= 0 && j >= 0 && i < nx && j < ny) grid[j * nx + i] = -1;
+    }
+  }
+  const border = [];
+  let nReg = 0;
+  const stack = [];
+  for (let s0 = 0; s0 < grid.length; s0++) {
+    if (grid[s0] !== 0) continue;
+    nReg++;
+    let edge = false;
+    grid[s0] = nReg;
+    stack.push(s0);
+    while (stack.length) {
+      const c = stack.pop(), i = c % nx, j = (c - i) / nx;
+      if (i === 0 || j === 0 || i === nx - 1 || j === ny - 1) edge = true;
+      if (i > 0 && grid[c - 1] === 0) { grid[c - 1] = nReg; stack.push(c - 1); }
+      if (i < nx - 1 && grid[c + 1] === 0) { grid[c + 1] = nReg; stack.push(c + 1); }
+      if (j > 0 && grid[c - nx] === 0) { grid[c - nx] = nReg; stack.push(c - nx); }
+      if (j < ny - 1 && grid[c + nx] === 0) { grid[c + nx] = nReg; stack.push(c + nx); }
+    }
+    border[nReg] = edge;
+  }
+  // the region of a point (the nearest free cell when it falls on an axis)
+  const regionAt = (p) => {
+    const i0 = ix(p[0]), j0 = iy(p[1]);
+    for (let r = 0; r <= 3; r++) {
+      for (let dj = -r; dj <= r; dj++) {
+        for (let di = -r; di <= r; di++) {
+          const i = i0 + di, j = j0 + dj;
+          if (i >= 0 && j >= 0 && i < nx && j < ny && grid[j * nx + i] > 0) return grid[j * nx + i];
+        }
+      }
+    }
+    return 0;
+  };
+  const indoor = new Set(), open = new Set();
+  for (const r of rooms) {
+    const g = regionAt(r.at);
+    if (g) (isOpenRoom(r.name) ? open : indoor).add(g);
+  }
+  // in / out / leak (an indoor room that reaches the edge: a gap; rays decide there) / unknown (unnamed, closed)
+  const state = [];
+  for (let g = 1; g <= nReg; g++) {
+    state[g] = indoor.has(g) ? (border[g] ? 'leak' : 'in') : border[g] || open.has(g) ? 'out' : 'unknown';
+  }
+  const off = Math.max(150, 2 * cell);
+  const samples = axes.map((segs) => segs.map(([a, b]) => sides(a, b, off).map(([p, q]) => ({ p, q, g: regionAt(p), h: regionAt(q) }))));
+  // an unnamed region next to an outside one is outside too (a fence ring, a terrace round a stair tower)
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const segs of samples) {
+      for (const ss of segs) {
+        for (const { g, h } of ss) {
+          if (state[g] === 'unknown' && state[h] === 'out') { state[g] = 'out'; changed = true; }
+          if (state[h] === 'unknown' && state[g] === 'out') { state[h] = 'out'; changed = true; }
+        }
+      }
+    }
+  }
+  const outside = (g, p) => (state[g] === 'out' ? true : state[g] === 'leak' ? raySees(p) : false);
+  return samples.map((segs) => (segs.some((ss) => ss.some(({ p, q, g, h }) => outside(g, p) || outside(h, q))) ? 'outer' : 'partition'));
+}
+
+/** The thickness a wall takes when it gives none: wall_thickness for all when given, else 200 outer and 100 partitions. */
+export function defaultThickness(spec, roles) {
+  if (spec.wall_thickness !== undefined && spec.partition_thickness === undefined) return () => spec.wall_thickness;
+  return (i) => (roles[i] === 'partition' ? spec.partition_thickness ?? 100 : spec.wall_thickness ?? 200);
+}
+
 /**
  * Normalised walls with their segments: axis a->b, direction d, face offsets [o1, o2] along left(d). A wall with bulges
  * (one per segment, 0 = straight) is curved there: the arc becomes short chords (chord: their longest length, default
@@ -167,11 +312,14 @@ export const arcLength = (a, b, bulge) => {
  */
 export function buildWalls(spec) {
   const walls = [];
+  const needRoles = (spec.walls || []).some((w) => w?.thickness == null);
+  const roles = needRoles ? wallRoles(spec) : [];
+  const tDefault = defaultThickness(spec, roles);
   (spec.walls || []).forEach((w, wi) => {
     const name = `walls[${wi}]`;
     if (!Array.isArray(w.points) || w.points.length < 2) throw new PlanError(`${name}.points needs at least 2 points`);
     const pts = w.points.map((p, i) => pt(p, `${name}.points[${i}]`));
-    const t = num(w.thickness ?? spec.wall_thickness ?? 200, `${name}.thickness`, { positive: true });
+    const t = num(w.thickness ?? tDefault(wi), `${name}.thickness`, { positive: true });
     const just = w.justify ?? 'center';
     const offs = { center: [-t / 2, t / 2], left: [0, t], right: [-t, 0] }[just];
     if (!offs) throw new PlanError(`${name}.justify must be center, left or right`);
@@ -208,7 +356,8 @@ export function expandStairs(stairs) {
   const out = [];
   (stairs || []).forEach((st, i) => {
     if (st?.type !== 'l') {
-      out.push(st);
+      // a straight flight knows the stair of the description it comes from (its waist, its design)
+      out.push(st && typeof st === 'object' && st.type !== 'u' && st.type !== 'spiral' ? { ...st, of: st.of ?? i } : st);
       return;
     }
     const name = `stairs[${i}]`;
@@ -219,13 +368,61 @@ export function expandStairs(stairs) {
     const n1 = Math.round(num(tr[0], `${name}.treads[0]`, { positive: true })), n2 = Math.round(num(tr[1], `${name}.treads[1]`, { positive: true }));
     if (st.turn !== undefined && !['left', 'right'].includes(st.turn)) throw new PlanError(`${name}.turn must be left or right`);
     const turn = st.turn === 'right' ? -1 : 1, T = n1 + n2 + 2;
-    const base = { width: w, going: g, ...(st.height !== undefined ? { height: st.height } : {}), of: i };
+    const base = { width: w, going: g, ...(st.height !== undefined ? { height: st.height } : {}), ...(st.waist !== undefined ? { waist: st.waist } : {}), of: i };
     const C = add(start, mul(u, n1 * g + w / 2)), u2 = mul(n, turn);
     out.push({ ...base, start: P(start), direction: dir, treads: n1, risers: n1 + 1, rise_share: (n1 + 1) / T, rise_from: 0, ...(st.label !== undefined ? { label: st.label } : {}) });
     out.push({ ...base, start: P(add(start, mul(u, n1 * g))), direction: dir, treads: 1, going: w, risers: 0, rise_share: 0, rise_from: (n1 + 1) / T, landing: true, label: '' });
     out.push({ ...base, start: P(add(C, mul(u2, w / 2))), direction: dir + 90 * turn, treads: n2, risers: n2 + 1, rise_share: (n2 + 1) / T, rise_from: (n1 + 1) / T, label: '' });
   });
   return out;
+}
+
+/**
+ * The flights of the straight and L stairs of a floor (an L stair as its two flights and its quarter landing), as the
+ * structure measures and draws them: {of (the stair of the description), part, start, u (direction), n (its left), w,
+ * k (treads), going, run, risers, rise (of this piece), z (its foot above the floor), landing, at(x, y) (a point x
+ * along and y across from the left edge of the foot), poly, box, slope (the length of the waist on the slope)}.
+ * height: the storey height. Spiral and U stairs are not in it.
+ */
+export function straightFlights(stairs, height) {
+  const out = [];
+  expandStairs(stairs).forEach((st, i) => {
+    if (!st || st.type === 'u' || st.type === 'spiral' || !Array.isArray(st.start)) return;
+    const a = (Number(st.direction ?? 90) * Math.PI) / 180, u = [Math.cos(a), Math.sin(a)], n = left(u);
+    const w = Number(st.width ?? 1200), k = Math.round(Number(st.treads ?? 10)), going = Number(st.going ?? 270);
+    if (!(w > 0 && k > 0 && going > 0)) return;
+    const full = Number(st.height ?? height), risers = Math.round(Number(st.risers ?? k + 1)), rise = full * (st.rise_share ?? 1);
+    const c0 = add([Number(st.start[0]), Number(st.start[1])], mul(n, -w / 2));
+    const at = (x, y) => add(add(c0, mul(u, x)), mul(n, y));
+    const run = k * going, poly = [at(0, 0), at(run, 0), at(run, w), at(0, w)];
+    const xs = poly.map((q) => q[0]), ys = poly.map((q) => q[1]);
+    out.push({
+      of: st.of ?? i, part: out.filter((x) => (x.of ?? -1) === (st.of ?? i)).length, start: st.start, u, n, w, k, going, run, risers, rise,
+      riser: risers > 0 ? rise / risers : 0, z: full * (st.rise_from ?? 0), landing: !!st.landing, at, poly,
+      box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], slope: st.landing ? run : Math.hypot(run, rise),
+      ...(st.waist !== undefined ? { waist: Number(st.waist) } : {}),
+      // a stair from floor to floor (its rise the storey's, within 10 %): it opens the slab above and is an RC stair;
+      // a few steps on a floor (a stair with a lower height) are not
+      storey: full >= 0.9 * height,
+      // a flight not along the axes: its well is taken as its bounding box
+      rotated: !(Math.abs(u[0]) < 1e-6 || Math.abs(u[1]) < 1e-6),
+    });
+  });
+  return out;
+}
+
+/** The wells the straight, L and spiral stairs of a floor open in the slab above them: [[x0, y0, x1, y1]]. */
+export function stairWells(stairs, height) {
+  const wells = straightFlights(stairs, height).filter((f) => f.storey).map((f) => f.box);
+  (stairs || []).forEach((st, i) => {
+    if (st?.type !== 'spiral') return;
+    try {
+      wells.push(spiralGeom(st, `stairs[${i}]`).box);
+    } catch {
+      // a spiral the plan reports as wrong
+    }
+  });
+  return wells;
 }
 
 /**
@@ -331,7 +528,8 @@ export function openingSpan(s, o, name) {
   return { from: Math.max(0, from), to: Math.min(s.L, to), width };
 }
 
-const DOOR_TYPES = { door: 'Cửa đi 1 cánh', double_door: 'Cửa đi 2 cánh', sliding: 'Cửa lùa', window: 'Cửa sổ' };
+const DOOR_TYPES_VI = { door: 'Cửa đi 1 cánh', double_door: 'Cửa đi 2 cánh', sliding: 'Cửa lùa', window: 'Cửa sổ' };
+const DOOR_TYPES_EN = { door: 'Single door', double_door: 'Double door', sliding: 'Sliding door', window: 'Window' };
 const r1 = (v) => Math.round(v * 10) / 10;
 
 /**
@@ -340,6 +538,7 @@ const r1 = (v) => Math.round(v * 10) / 10;
  * and sliding doors); code, kind and width as invisible attributes (a door/window count by block name).
  */
 function openingBlock(kind, size, entities, origin, ex, ey, o, layer) {
+  const DOOR_TYPES = getDrawingLanguage() === 'en' ? DOOR_TYPES_EN : DOOR_TYPES_VI;
   const rot = (Math.atan2(ey[1], ey[0]) * 180) / Math.PI - 90;
   const sx = Math.sign(dot(ex, [ey[1], -ey[0]])) || 1;
   const name = blockName([{ door: 'MCP_CUA_DI', double_door: 'MCP_CUA_DI_2C', sliding: 'MCP_CUA_LUA', window: 'MCP_CUA_SO' }[kind], ...size.map((v) => r1(v))]);
@@ -351,7 +550,7 @@ function openingBlock(kind, size, entities, origin, ex, ey, o, layer) {
     attributes: { MA: o.tag === undefined ? '' : String(o.tag), LOAI: DOOR_TYPES[kind], RONG: String(r1(size[0])) },
     def: {
       name, description: `${DOOR_TYPES[kind]} ${size.map(r1).join('x')}`, entities,
-      attributes: [['MA', 'Mã cửa'], ['LOAI', 'Loại'], ['RONG', 'Rộng']].map(([tag, prompt], i) => (
+      attributes: (getDrawingLanguage() === 'en' ? [['MA', 'Tag'], ['LOAI', 'Type'], ['RONG', 'Width']] : [['MA', 'Mã cửa'], ['LOAI', 'Loại'], ['RONG', 'Rộng']]).map(([tag, prompt], i) => (
         { tag, prompt, at: [size[0] / 2, -100 - 120 * i], height: 80, invisible: true, style: TEXT_STYLE })),
     },
     box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)],
@@ -475,8 +674,18 @@ export function planAssumptions(spec) {
   const out = [];
   const add = (item, value, note) => out.push(note ? { item, value, note } : { item, value });
   const ids = (list, test, name) => (list || []).map((x, i) => (test(x) ? x.id ?? x.tag ?? `${name}[${i}]` : null)).filter(Boolean);
-  const noT = spec.wall_thickness === undefined ? ids(spec.walls, (w) => w.thickness === undefined, 'walls') : [];
-  if (noT.length) add('walls.thickness', 200, noT.join(', '));
+  // walls with no thickness: outer walls 200, partitions between rooms 100 (wall_thickness / partition_thickness)
+  if (spec.wall_thickness === undefined || spec.partition_thickness === undefined) {
+    const roles = wallRoles(spec), td = defaultThickness(spec, roles);
+    for (const role of ['outer', 'partition']) {
+      const list = ids(spec.walls, (w) => w.thickness == null && roles[(spec.walls || []).indexOf(w)] === role, 'walls');
+      if (!list.length) continue;
+      const i = (spec.walls || []).findIndex((w) => w.thickness == null && roles[(spec.walls || []).indexOf(w)] === role);
+      if (role === 'outer' ? spec.wall_thickness === undefined : spec.partition_thickness === undefined && spec.wall_thickness === undefined) {
+        add(role === 'outer' ? 'walls.thickness (outer walls)' : 'walls.thickness (partitions between rooms)', td(i), `${list.join(', ')}; wall_thickness / partition_thickness or a thickness per wall to change`);
+      }
+    }
+  }
   const noM = spec.wall_material === undefined ? ids(spec.walls, (w) => w.material === undefined, 'walls') : [];
   if (noM.length) add('walls.material', 'brick', noM.join(', '));
   const noW = ids(spec.openings, (o) => o.width === undefined, 'openings');
@@ -687,7 +896,10 @@ export function buildPlan(spec) {
   // ---- dimensions: chains outside the building (openings/walls, grids, overall) on the chosen sides
   const gap = 8 * scale;
   const first = 12 * scale;
-  const dimSides = spec.dimensions === false ? [] : Array.isArray(spec.dimensions) ? spec.dimensions : ['bottom', 'left'];
+  // by default the bottom and the left, and the top and the right where their outer walls have openings (each opening
+  // of a facade is set out by a chain); a list draws those sides, false none
+  const autoSides = !Array.isArray(spec.dimensions) && spec.dimensions !== false;
+  const dimSides = spec.dimensions === false ? [] : Array.isArray(spec.dimensions) ? spec.dimensions : ['bottom', 'left', 'top', 'right'];
   let chainsOut = { bottom: 0, top: 0, left: 0, right: 0 };
   // balconies stand out of the building: the chains of that side start beyond them
   const out = { bottom: 0, top: 0, left: 0, right: 0 };
@@ -728,6 +940,7 @@ export function buildPlan(spec) {
       const hi = horiz ? box.x1 : box.y1;
       // Outer corners + opening jambs (skipped when the side has no opening: it would repeat the overall dimension).
       const withinA = [...ptsA].filter((c) => c > lo + 1 && c < hi - 1).sort((a, b) => a - b);
+      if (autoSides && (side === 'top' || side === 'right') && !withinA.length) continue;
       if (withinA.length) chains.push([lo, ...withinA, hi]);
       const gl = (horiz ? grids.x : grids.y).map((g) => g.at).sort((a, b) => a - b);
       if (gl.length >= 2) chains.push(gl);
@@ -837,6 +1050,13 @@ export function buildPlan(spec) {
   });
 
   // ---- stairs (straight flights): outline, treads, walking line with arrow, UP label
+  // straight and L stairs from floor to floor: risers over 185 are steep (as the U stairs are told)
+  const warned = new Set();
+  for (const fl of straightFlights(spec.stairs, floorH)) {
+    if (!fl.storey || fl.landing || fl.riser <= 185 || warned.has(fl.of)) continue;
+    warned.add(fl.of);
+    notes.push(`stairs[${fl.of}]: riser ${Math.round(fl.riser)} mm is high (150 to 180 usual): give more treads`);
+  }
   expandStairs(spec.stairs).forEach((st, i) => {
     if (st.type === 'u') return;
     const name = `stairs[${st.of ?? i}]`;

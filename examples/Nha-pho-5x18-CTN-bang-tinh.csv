@@ -25,15 +25,15 @@ Bể tự hoại chọn;3;m³;2100 x 1200 x 1200
 BẢNG KHỐI LƯỢNG VẬT TƯ CẤP THOÁT NƯỚC
 STT;HẠNG MỤC;ĐƠN VỊ;KHỐI LƯỢNG;DIỄN GIẢI
 ;ĐƯỜNG ỐNG;;;
-1;Ống cấp nước lạnh PPR D20;m;21,12;19,2 x 1,1
-2;Ống cấp nước lạnh PPR D25;m;62,31;56,64 x 1,1
-3;Ống cấp nước lạnh PPR D32;m;26,14;23,77 x 1,1
+1;Ống cấp nước lạnh PPR D20;m;17,6;16 x 1,1
+2;Ống cấp nước lạnh PPR D25;m;64,95;59,04 x 1,1
+3;Ống cấp nước lạnh PPR D32;m;25,26;22,97 x 1,1
 4;Ống cấp nước nóng PPR D20;m;11,52;10,47 x 1,1
-5;Ống thoát xí uPVC D110;m;20,76;18,87 x 1,1
-6;Ống thoát nước rửa uPVC D60;m;34,89;31,72 x 1,1
-7;Ống thoát nước rửa uPVC D90;m;19,92;18,11 x 1,1
+5;Ống thoát xí uPVC D110;m;21,42;19,47 x 1,1
+6;Ống thoát nước rửa uPVC D60;m;32,25;29,32 x 1,1
+7;Ống thoát nước rửa uPVC D90;m;20,58;18,71 x 1,1
 8;Ống thoát nước rửa uPVC D110;m;19,32;17,56 x 1,1
-9;Ống thoát nước mưa uPVC D90;m;73,29;66,63 x 1,1
+9;Ống thoát nước mưa uPVC D90;m;76,92;69,93 x 1,1
 10;Ống thông hơi uPVC D60;m;14,52;13,2 x 1,1
 ;PHỤ KIỆN;;;
 11;Van khóa PPR (nhánh WC, bồn, bơm);cái;6;
@@ -41,21 +41,50 @@ STT;HẠNG MỤC;ĐƠN VỊ;KHỐI LƯỢNG;DIỄN GIẢI
 13;Phễu thu nước mưa D90 có cầu chắn rác;cái;7;
 14;Chụp thông hơi D110 / D90 / D60;cái;3;
 15;Lỗ thông tắc chân ống đứng;cái;2;
-16;Phụ kiện cút, tê, măng sông: 25% giá trị ống;trọn gói;1;
+16;Cút 90° PPR D20 (Ống cấp nước lạnh PPR);cái;8;đếm theo nút của mạng ống
+17;Cút 90° PPR D25 (Ống cấp nước lạnh PPR);cái;11;đếm theo nút của mạng ống
+18;Cút 90° PPR D32 (Ống cấp nước lạnh PPR);cái;2;đếm theo nút của mạng ống
+19;Tê PPR D20 (Ống cấp nước lạnh PPR);cái;2;đếm theo nút của mạng ống
+20;Tê PPR D25/20 (Ống cấp nước lạnh PPR);cái;4;đếm theo nút của mạng ống
+21;Tê PPR D25 (Ống cấp nước lạnh PPR);cái;1;đếm theo nút của mạng ống
+22;Tê PPR D32/20 (Ống cấp nước lạnh PPR);cái;1;đếm theo nút của mạng ống
+23;Tê PPR D32/25 (Ống cấp nước lạnh PPR);cái;1;đếm theo nút của mạng ống
+24;Thập PPR D32/20 (Ống cấp nước lạnh PPR);cái;1;đếm theo nút của mạng ống
+25;Thập PPR D32/25 (Ống cấp nước lạnh PPR);cái;1;đếm theo nút của mạng ống
+26;Đầu nối (thiết bị, vòi, bồn, hố ga) PPR D20 (Ống cấp nước lạnh PPR);cái;8;đếm theo nút của mạng ống
+27;Đầu nối (thiết bị, vòi, bồn, hố ga) PPR D25 (Ống cấp nước lạnh PPR);cái;8;đếm theo nút của mạng ống
+28;Đầu nối (thiết bị, vòi, bồn, hố ga) PPR D32 (Ống cấp nước lạnh PPR);cái;1;đếm theo nút của mạng ống
+29;Cút 90° PPR D20 (Ống cấp nước nóng PPR);cái;9;đếm theo nút của mạng ống
+30;Đầu nối (thiết bị, vòi, bồn, hố ga) PPR D20 (Ống cấp nước nóng PPR);cái;6;đếm theo nút của mạng ống
+31;Cút 90° uPVC D110 (Ống thoát xí uPVC);cái;8;đếm theo nút của mạng ống
+32;Tê uPVC D110 (Ống thoát xí uPVC);cái;3;đếm theo nút của mạng ống
+33;Đầu nối (thiết bị, vòi, bồn, hố ga) uPVC D110 (Ống thoát xí uPVC);cái;7;đếm theo nút của mạng ống
+34;Cút 90° uPVC D60 (Ống thoát nước rửa uPVC);cái;16;đếm theo nút của mạng ống
+35;Cút 90° uPVC D90 (Ống thoát nước rửa uPVC);cái;2;đếm theo nút của mạng ống
+36;Cút 90° uPVC D110 (Ống thoát nước rửa uPVC);cái;1;đếm theo nút của mạng ống
+37;Tê uPVC D60 (Ống thoát nước rửa uPVC);cái;8;đếm theo nút của mạng ống
+38;Tê uPVC D90/60 (Ống thoát nước rửa uPVC);cái;3;đếm theo nút của mạng ống
+39;Tê uPVC D110/60 (Ống thoát nước rửa uPVC);cái;1;đếm theo nút của mạng ống
+40;Đầu nối (thiết bị, vòi, bồn, hố ga) uPVC D60 (Ống thoát nước rửa uPVC);cái;12;đếm theo nút của mạng ống
+41;Đầu nối (thiết bị, vòi, bồn, hố ga) uPVC D90 (Ống thoát nước rửa uPVC);cái;1;đếm theo nút của mạng ống
+42;Đầu nối (thiết bị, vòi, bồn, hố ga) uPVC D110 (Ống thoát nước rửa uPVC);cái;1;đếm theo nút của mạng ống
+43;Cút 90° uPVC D90 (Ống thoát nước mưa uPVC);cái;11;đếm theo nút của mạng ống
+44;Tê uPVC D90 (Ống thoát nước mưa uPVC);cái;2;đếm theo nút của mạng ống
+45;Đầu nối (thiết bị, vòi, bồn, hố ga) uPVC D90 (Ống thoát nước mưa uPVC);cái;8;đếm theo nút của mạng ống
 ;THIẾT BỊ VỆ SINH;;;
-17;Bồn cầu két nước;bộ;3;"TẦNG 1: 1; TẦNG 2: 1; TẦNG 3: 1"
-18;Chậu rửa mặt (lavabo);bộ;3;"TẦNG 1: 1; TẦNG 2: 1; TẦNG 3: 1"
-19;Vòi sen tắm;bộ;3;"TẦNG 1: 1; TẦNG 2: 1; TẦNG 3: 1"
-20;Chậu rửa bếp;bộ;1;TẦNG 1: 1
-21;Máy giặt (van cấp, ống xả);bộ;2;"TẦNG 1: 1; TẦNG 3: 1"
+46;Bồn cầu két nước;bộ;3;"TẦNG 1: 1; TẦNG 2: 1; TẦNG 3: 1"
+47;Chậu rửa mặt (lavabo);bộ;3;"TẦNG 1: 1; TẦNG 2: 1; TẦNG 3: 1"
+48;Vòi sen tắm;bộ;3;"TẦNG 1: 1; TẦNG 2: 1; TẦNG 3: 1"
+49;Chậu rửa bếp;bộ;1;TẦNG 1: 1
+50;Máy giặt (van cấp, ống xả);bộ;2;"TẦNG 1: 1; TẦNG 3: 1"
 ;THIẾT BỊ;;;
-22;Bình nóng lạnh 30L 2,5kW;bộ;3;
-23;Bồn inox 1500L kèm chân bồn;bộ;1;
-24;Máy bơm 0,75kW kèm phao điện;bộ;1;
-25;Đồng hồ nước D25 (cấp nước lắp);cái;1;
+51;Bình nóng lạnh 30L 2,5kW;bộ;3;
+52;Bồn inox 1500L kèm chân bồn;bộ;1;
+53;Máy bơm 0,75kW kèm phao điện;bộ;1;
+54;Đồng hồ nước D25 (cấp nước lắp);cái;1;
 ;BỂ TỰ HOẠI, HỐ GA;;;
-26;Bể tự hoại 3 ngăn, dung tích hữu ích 3m³ (theo chi tiết);bể;1;
-27;Hố ga 600x600 nắp BTCT;cái;2;
+55;Bể tự hoại 3 ngăn, dung tích hữu ích 3m³ (theo chi tiết);bể;1;
+56;Hố ga 600x600 nắp BTCT;cái;2;
 
 XÁC NHẬN
 CHỨC DANH;HỌ VÀ TÊN;CHỨNG CHỈ HÀNH NGHỀ SỐ;CHỮ KÝ;NGÀY

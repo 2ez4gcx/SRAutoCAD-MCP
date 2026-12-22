@@ -237,7 +237,8 @@ export function labelPlacer(h, hard = [], limit = null) {
   };
   // a label that leaves the limit box (the plan with its dimensions) costs as much as lying on another label
   const outside = (b) => (limit && (b[0] < limit[0] || b[1] < limit[1] || b[2] > limit[2] || b[3] > limit[3]) ? (b[2] - b[0]) * (b[3] - b[1]) : 0);
-  const cost = (b) => taken.reduce((s, x) => s + overlapArea(x, b), 0) + outside(b);
+  // where nothing is free: rather over a line or the edge of a symbol than over another label
+  const cost = (b) => taken.reduce((s, x) => s + overlapArea(x, b) * (x.label ? 20 : 1), 0) + outside(b);
   const api = {
     taken,
     /** Keep the labels off a line a-b (axis-aligned pipes, wires): a thin box around it. */
@@ -245,31 +246,41 @@ export function labelPlacer(h, hard = [], limit = null) {
       if (Math.abs(a[0] - b[0]) > 1 && Math.abs(a[1] - b[1]) > 1) return;
       taken.push([Math.min(a[0], b[0]) - e, Math.min(a[1], b[1]) - e, Math.max(a[0], b[0]) + e, Math.max(a[1], b[1]) + e]);
     },
-    place(t, cands, { optional = false } = {}) {
+    /** optional: only where nothing is under it; clear: over a line at worst, never over another label (null then). */
+    place(t, cands, { optional = false, clear = false } = {}) {
       let best = null;
       for (const [p, align = 'middle_center', rot = 0] of cands) {
         const b = boxOf(t, p, align, rot);
         const c = cost(b);
         if (c === 0) {
-          taken.push(b);
+          taken.push(Object.assign(b, { label: true }));
           return { p, align };
         }
         if (!best || c < best.c) best = { p, align, b, c };
       }
-      if (optional || !best) return null;
-      taken.push(best.b);
+      if (optional || !best || (clear && taken.some((x) => x.label && overlapArea(x, best.b) > 0))) return null;
+      taken.push(Object.assign(best.b, { label: true }));
       return { p: best.p, align: best.align, crowded: true };
     },
-    near(t, p, rMax, step) {
-      const cands = [];
-      for (let r = step; r <= rMax + 1e-6; r += step) {
-        for (const a of [0, 180, 30, 150, -30, -150, 60, 120, -60, -120, 90, -90]) {
-          const c = Math.cos((a * Math.PI) / 180), sn = Math.sin((a * Math.PI) / 180);
-          cands.push([[p[0] + r * c, p[1] + r * sn], c >= -0.01 ? 'middle_left' : 'middle_right']);
+    /** Around p, never with its leader across another label. t: the text, or [text, shorter, ...] for where it has no room. */
+    near(texts, p, rMax, step) {
+      const ring = (from, to) => {
+        const cands = [];
+        for (let r = from; r <= to + 1e-6; r += step) {
+          for (const a of [0, 180, 30, 150, -30, -150, 60, 120, -60, -120, 90, -90]) {
+            const c = Math.cos((a * Math.PI) / 180), sn = Math.sin((a * Math.PI) / 180);
+            const q = [p[0] + r * c, p[1] + r * sn];
+            cands.push([q, c >= -0.01 ? 'middle_left' : 'middle_right', 0, r > 1.5 * step && taken.some((x) => x.label && segHitsBox(p, q, x))]);
+          }
         }
-      }
-      const res = api.place(t, cands);
-      return { ...res, far: dist(res.p, p) > 1.5 * step };
+        return cands;
+      };
+      // a crowded place: a little farther out before lying over something
+      const list = [].concat(texts), clean = (from, to) => ring(from, to).filter((c) => !c[3]);
+      let res = null, t = list[0];
+      for (const x of list) { res = api.place(x, clean(step, rMax), { optional: true }) ?? api.place(x, clean(rMax + step, 1.6 * rMax), { optional: true }); if (res) { t = x; break; } }
+      if (!res) { const all = ring(step, rMax), free = all.filter((c) => !c[3]); t = list.at(-1); res = api.place(t, free.length ? free : all); }
+      return { ...res, t, far: dist(res.p, p) > 1.5 * step };
     },
   };
   return api;

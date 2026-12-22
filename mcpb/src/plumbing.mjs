@@ -4,6 +4,7 @@
 // supply and drainage plans of each floor, the supply and drainage riser diagrams, the septic tank and manhole details,
 // the calculation (TCVN 4513:1988 supply, TCVN 4474:1987 drainage) and the bill of quantities. Pure geometry and
 // numbers: returns draw_entities specs.
+import { pipeNetwork, pipeRoutes } from './pipenet.mjs';
 import {
   add, boqTable, branchTree, centroid, deg, dist, doorFace, dot, floorDoors, inside, labelPlacer, legend, lineE, mergeOptions, mul,
   oppositeFaces, P, planModel, polyE, pumpSpot, r2, roomFaces, roomKind, routeLength, sub, textE, unit,
@@ -819,27 +820,17 @@ export function plumbingQuantities(design, { lang = 'vi', allowance = 0.1 } = {}
     const k = `${sys}|${dn}`;
     acc.set(k, (acc.get(k) ?? 0) + m);
   };
-  for (const F of floors) for (const r of F.runs) add2(r.sys, r.dn, r.pts.slice(1).reduce((s, p, i) => s + dist(r.pts[i], p), 0) / 1000);
-  // risers: soil and waste stacks from the ground to 0.7 m over the roof; supply down from the tank, up from the pump
+  // the pipes as a network in 3D: the runs of the plans at the height of their system, the drops to the taps, the
+  // trap arms, the stacks, risers and downpipes; lengths along the centre lines through the fittings, the fittings
+  // counted at its nodes (pipenet.mjs)
   const shafts = design.shafts.length;
-  add2('soil', O.pipes.soil, shafts * ventTop / 1000);
-  add2('waste', O.pipes.waste_stack, shafts * ventTop / 1000);
+  const net = pipeNetwork(pipeRoutes(design, { ventTop, roofLevel, fixture: (x) => ({ sys: FIXTURES[x.kind].sys, dn: FIXTURES[x.kind].dn }) }));
+  for (const [k, m] of net.lengths) {
+    const [sys, dn] = k.split('|');
+    add2(sys, Number(dn), m);
+  }
   // the vent of the septic tank, up the shaft
   add2('vent', O.pipes.vent, ventTop / 1000);
-  add2('cold', O.pipes.riser, shafts * (roofLevel + 800) / 1000);
-  add2('cold', O.pipes.up, shafts * (roofLevel + 800) / 1000);
-  add2('rain', O.pipes.rain, design.rainPipes.roof * top.level / 1000 + design.rainPipes.balcony.reduce((s, b) => s + b.level / 1000, 0));
-  // the vertical pieces the plans do not show: the drop to each tap (supply 0.8 m, hot 0.8 m), the trap arm of each
-  // fixture and of each floor drain down to its branch under the slab (0.4 m)
-  for (const F of floors) {
-    for (const x of F.fixtures) {
-      add2('cold', O.pipes.fixture, 0.8);
-      if (x.hotAt) add2('hot', O.pipes.hot, 0.8);
-      // a shower or a washer drains into its floor drain (counted below), the others have a trap arm of their own
-      if (!x.drain) add2(FIXTURES[x.kind].sys, FIXTURES[x.kind].dn, 0.4);
-    }
-    for (const d of F.drains || []) if (!d.roof) add2('waste', O.pipes.waste, 0.4);
-  }
   const SYS_ORDER = ['cold', 'hot', 'soil', 'waste', 'rain', 'vent'];
   const nm = (v) => (en ? String(v) : String(v).replace('.', ','));
   head(en ? 'PIPES' : 'ĐƯỜNG ỐNG');
@@ -858,7 +849,16 @@ export function plumbingQuantities(design, { lang = 'vi', allowance = 0.1 } = {}
   if (rd) row(en ? 'Roof / balcony drain D90 with grate' : 'Phễu thu nước mưa D90 có cầu chắn rác', pcs, rd);
   row(en ? 'Vent cap D110 / D90 / D60' : 'Chụp thông hơi D110 / D90 / D60', pcs, shafts * 2 + 1);
   row(en ? 'Cleanout at the foot of each stack' : 'Lỗ thông tắc chân ống đứng', pcs, shafts * 2);
-  row(en ? 'Fittings (elbows, tees, joints): 25 % of the pipe cost' : 'Phụ kiện cút, tê, măng sông: 25% giá trị ống', en ? 'lot' : 'trọn gói', 1);
+  // the fittings the network needs, by system, kind and size (joints of straight lengths not counted: by the maker)
+  const KIND = en
+    ? { elbow90: 'Elbow 90°', elbow45: 'Elbow 45°', tee: 'Tee', cross: 'Cross', reducer: 'Reducer', end: 'End connector (fixture, tap, tank, manhole)' }
+    : { elbow90: 'Cút 90°', elbow45: 'Chếch 45°', tee: 'Tê', cross: 'Thập', reducer: 'Côn thu', end: 'Đầu nối (thiết bị, vòi, bồn, hố ga)' };
+  const MAT = (sys) => (sys === 'cold' || sys === 'hot' ? 'PPR' : 'uPVC');
+  const KORDER = ['elbow90', 'elbow45', 'tee', 'cross', 'reducer', 'end'];
+  for (const sys of SYS_ORDER) {
+    const list = net.fittings.filter((f) => f.sys === sys).sort((a, b) => KORDER.indexOf(a.kind) - KORDER.indexOf(b.kind) || parseInt(a.size.slice(1), 10) - parseInt(b.size.slice(1), 10));
+    for (const f of list) row(`${KIND[f.kind]} ${MAT(sys)} ${f.size} (${en ? SYS[sys].en : SYS[sys].vi})`, pcs, f.count, en ? 'counted at the nodes of the pipe network' : 'đếm theo nút của mạng ống');
+  }
   head(en ? 'FIXTURES' : 'THIẾT BỊ VỆ SINH');
   const fx = floors.flatMap((F) => F.fixtures);
   for (const kind of Object.keys(FIXTURES)) {

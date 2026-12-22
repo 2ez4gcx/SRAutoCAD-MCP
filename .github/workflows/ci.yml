@@ -10,8 +10,9 @@ permissions:
 
 jobs:
   build-and-test:
-    # Windows: install_autocad_bridge tests use %APPDATA%-style paths. The .NET bridge needs the AutoCAD assemblies,
-    # which a runner does not have: SKIP_BRIDGE=1 builds and tests the server only (the release is built locally).
+    # Windows: install_autocad_bridge tests use %APPDATA%-style paths. The .NET bridge is compiled against the
+    # reference assemblies Autodesk publishes on NuGet for AutoCAD 2021 (24.0.0, the oldest release supported), so
+    # a call to an API newer than 2021 fails here; the release itself is built locally against AutoCAD 2024.
     runs-on: windows-latest
     defaults:
       run:
@@ -26,7 +27,24 @@ jobs:
           cache: npm
           cache-dependency-path: mcpb/package-lock.json
       - run: npm ci
+      - name: AutoCAD 2021 reference assemblies (NuGet, pinned by hash)
+        shell: pwsh
+        run: |
+          $pk = @{
+            'autocad.net'       = '8470e433ba8e0aa9f7baa7b1c1317e64efb6542c6ca3d8f58c1699a8d3dea07d'
+            'autocad.net.core'  = 'b9d5eb6fdb3bb61d03d99be52af85108f65171439bd91098716618c52703e526'
+            'autocad.net.model' = '0853021823c038f88cd0055910150ffa951bf4e5ada810f8469c08e8bff66408'
+          }
+          $dir = Join-Path $env:RUNNER_TEMP 'acad2021'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          foreach ($n in $pk.Keys) {
+            $f = Join-Path $env:RUNNER_TEMP "$n.nupkg"
+            Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/$n/24.0.0/$n.24.0.0.nupkg" -OutFile $f
+            if ((Get-FileHash $f -Algorithm SHA256).Hash.ToLower() -ne $pk[$n]) { throw "hash of $n does not match" }
+            $x = Join-Path $env:RUNNER_TEMP $n
+            Expand-Archive $f -DestinationPath $x -Force
+            Copy-Item (Join-Path $x 'lib/net47/*.dll') $dir
+          }
+          "ACAD_DIR=$dir" >> $env:GITHUB_ENV
       - run: npm run build
-        env:
-          SKIP_BRIDGE: '1'
       - run: node scripts/unit-test.mjs

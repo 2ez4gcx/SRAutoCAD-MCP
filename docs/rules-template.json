@@ -1,0 +1,22 @@
+{
+  "name": {
+    "vi": "Quy tắc đo bóc của công ty (mẫu)",
+    "en": "Company measurement rules (template)"
+  },
+  "base": "PL6",
+  "void": {
+    "finish": 0.25,
+    "masonry": 0.25,
+    "formwork": 1,
+    "concrete": 0.1
+  },
+  "junction": [
+    "slab",
+    "beam",
+    "wall",
+    "column"
+  ],
+  "reveals": true,
+  "decimals": 3,
+  "note": "Fields left out take the values of base. void: openings (m²) and voids (m³) smaller than these are not deducted. junction: who owns the concrete where members meet, first wins. reveals: the reveals of openings count with the wall finish. decimals: of the bill. Have your quantity surveyor approve the set before use."
+}
