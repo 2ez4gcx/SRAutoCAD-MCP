@@ -25,6 +25,11 @@ function turned(p, a) {
   return [p[0] * c - p[1] * s, p[0] * s + p[1] * c];
 }
 const pt = (p) => Array.isArray(p) && p.length >= 2 && num(p[0]) && num(p[1]);
+/** Points of the model on the drawing: turned about the origin of the model (rotation, degrees), then moved (offset). */
+export function placer({ offset, rotation } = {}) {
+  const [dx, dy] = pt(offset) ? offset : [0, 0], rot = num(rotation) ? rotation : 0;
+  return (p) => { const q = turned(p, rot); return [r3(q[0] + dx), r3(q[1] + dy)]; };
+}
 
 /** The entity specs of a symbol, as define_block takes them: what is not a known drawable spec is left out. */
 function symbolEntities(list, layerOf) {
@@ -93,7 +98,8 @@ export function alignment({ model, plan, rotation = null } = {}) {
  * Blocks and inserts from the data of plan_symbols.
  * opts: prefix (put before every block name, so pieces of two models never share a name), offset [dx, dy] (moves every
  * insert), rotation (degrees about the origin of the model, before the offset), layers {from: to} (renames layers: the default layers, tag names or A-FURN-CUT), tag_layers (the tag of the
- * model as the layer of its pieces, where it has one), only [symbol names] (just these kinds).
+ * model as the layer of its pieces, where it has one), only [symbol names] (just these kinds), nameFor(name, shape code)
+ * (the name to use where another file drew another shape under this one).
  */
 export function planSymbolBlocks(data, opts = {}) {
   if (!data || typeof data !== 'object' || !Array.isArray(data.symbols) || !Array.isArray(data.instances))
@@ -125,9 +131,10 @@ export function planSymbolBlocks(data, opts = {}) {
     }
     let n = cadName(prefix + s.name);
     for (let i = 2; used.has(n.toUpperCase()); i++) n = cadName(`${prefix}${s.name}_${i}`);
+    const base = pt(s.base) ? [s.base[0], s.base[1]] : [0, 0];
+    n = opts.nameFor?.(n, shapeCode({ base, entities: r.entities })) ?? n;
     used.add(n.toUpperCase());
     names.set(s.name, n);
-    const base = pt(s.base) ? [s.base[0], s.base[1]] : [0, 0];
     blocks.push({
       name: n, base, entities: r.entities,
       description: [s.label, Array.isArray(s.size) ? s.size.map((v) => Math.round(v)).join('x') : null].filter(Boolean).join(' ').slice(0, 250) || undefined,
@@ -324,6 +331,22 @@ export function symbolUpdate({ before = null, live, now, hand = 'keep' }) {
 /** How many of the new inserts already stand in the drawing at the same place (drawn twice, they would hide each other). */
 export function alreadyThere(live, now) {
   return matchPieces(live.map(place), now.map(place), { layer: false, swap: false }).same.length;
+}
+
+/** The lines of the pieces at their places, as point lists (a circle or an arc as its box): what a text must keep off. */
+export function pieceLines({ blocks, inserts }) {
+  const of = new Map(blocks.map((b) => [b.name, b.entities.map((e) => {
+    const c = e.center, r = e.radius;
+    const p = e.points ?? (e.from ? [e.from, e.to] : [[c[0] - r, c[1] - r], [c[0] + r, c[1] - r], [c[0] + r, c[1] + r], [c[0] - r, c[1] + r], [c[0] - r, c[1] - r]]);
+    return (e.closed && e.points ? [...p, p[0]] : p).map((q) => [q[0] - b.base[0], q[1] - b.base[1]]);
+  })]));
+  return inserts.flatMap((i) => {
+    const [sx, sy] = scaleOf(i.scale);
+    return (of.get(i.name) ?? []).map((l) => l.map((q) => {
+      const t = turned([q[0] * sx, q[1] * sy], i.rotation ?? 0);
+      return [t[0] + i.at[0], t[1] + i.at[1]];
+    }));
+  });
 }
 
 /** The extents [x0, y0, x1, y1] of the pieces on the plan (lines and polylines of their blocks at their places), or null. */

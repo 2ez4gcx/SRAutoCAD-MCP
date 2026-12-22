@@ -271,10 +271,10 @@ function together(codes, boxes, reach) {
 /**
  * The codes on the plan as hexagon tags: in the piece where it fits, else beside it where the plan is free, with a leader
  * when farther off. Three or more pieces of one code side by side (the chairs of a table) share one tag "FN-02 x8".
- * hard: boxes of the texts that are there. A tag never lies on a text or on another tag: one with no room is left out.
+ * hard: boxes of the texts that are there; soft: boxes of other things on the plan, passed by where there is room; across: a door, whose tag stands off its long sides, not on the wall. A tag never lies on a text or on another tag: one with no room is left out.
  * Returns {entities, tags, together (pieces that share a tag), left_out {code: pieces}}.
  */
-export function pieceTags(pieces, scale, { hard = [], reach = 1000 } = {}) {
+export function pieceTags(pieces, scale, { hard = [], soft = [], reach = 1000, across = false } = {}) {
   const boxes = pieces.map((p) => (p.insert.bounds ? [...p.insert.bounds.min.slice(0, 2), ...p.insert.bounds.max.slice(0, 2)] : null));
   const placed = [...hard], out = [], left = {};
   let tags = 0, shared = 0;
@@ -284,7 +284,7 @@ export function pieceTags(pieces, scale, { hard = [], reach = 1000 } = {}) {
     const w = probe[2] - probe[0], h = probe[3] - probe[1], e = 0.6 * scale;
     const boxAt = (c) => [c[0] - w / 2, c[1] - h / 2, c[0] + w / 2, c[1] + h / 2];
     const clear = (c) => { const b = boxAt(c); return !placed.some((x) => hits(x, b)); };
-    const alone = (c) => { const b = boxAt(c); return !boxes.some((x) => x && hits(x, b)); };
+    const alone = (c) => { const b = boxAt(c); return !boxes.some((x) => x && hits(x, b)) && !soft.some((x) => hits(x, b)); };
     // the piece in the middle of the group first
     const mids = g.map((k) => [(boxes[k][0] + boxes[k][2]) / 2, (boxes[k][1] + boxes[k][3]) / 2]);
     const c0 = [0, 1].map((i) => mids.reduce((s, m) => s + m[i], 0) / mids.length);
@@ -294,7 +294,8 @@ export function pieceTags(pieces, scale, { hard = [], reach = 1000 } = {}) {
     for (const s of [1, 2, 3, 4]) {
       for (const { b, mid } of order) {
         const dx = (b[2] - b[0]) / 2 + w / 2 + e + (s - 1) * (w / 2 + e), dy = (b[3] - b[1]) / 2 + h / 2 + e + (s - 1) * (h + e);
-        for (const [x, y] of [[0, dy], [0, -dy], [dx, 0], [-dx, 0], ...(s > 1 ? [[dx, dy], [-dx, dy], [dx, -dy], [-dx, -dy]] : [])]) cands.push({ at: [mid[0] + x, mid[1] + y], far: s > 1, to: mid });
+        const upDown = [[0, dy], [0, -dy]], beside = [[dx, 0], [-dx, 0]], tall = b[3] - b[1] > b[2] - b[0];
+        for (const [x, y] of across ? (tall ? beside : upDown) : [...upDown, ...beside, ...(s > 1 ? [[dx, dy], [-dx, dy], [dx, -dy], [-dx, -dy]] : [])]) cands.push({ at: [mid[0] + x, mid[1] + y], far: s > 1, to: mid });
       }
     }
     const ok = cands.filter((c) => clear(c.at));
@@ -311,7 +312,7 @@ export function pieceTags(pieces, scale, { hard = [], reach = 1000 } = {}) {
       if (t > 0) out.push(lineE(c.to, [c.to[0] + v[0] * t, c.to[1] + v[1] * t], ROLE.note));
     }
     // over a piece: the lines of the piece do not run through the code
-    if (boxes.some((x) => x && hits(x, box))) out.push(maskE([[box[0] + m, box[1]], [box[2] - m, box[1]], [box[2], c.at[1]], [box[2] - m, box[3]], [box[0] + m, box[3]], [box[0], c.at[1]]], ROLE.note));
+    if ([...boxes, ...soft].some((x) => x && hits(x, box))) out.push(maskE([[box[0] + m, box[1]], [box[2] - m, box[1]], [box[2], c.at[1]], [box[2] - m, box[3]], [box[0] + m, box[3]], [box[0], c.at[1]]], ROLE.note));
     out.push(tagSym(text, c.at, scale, ROLE.note, 'hex'));
     tags++;
     if (g.length > 1) shared += g.length;

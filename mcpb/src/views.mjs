@@ -24,7 +24,8 @@ const IDENTITY = ['floor', 'mark', 'sides', 'room', 'walls', 'kind', 'label', 'n
 // identity values that are the default of their tool: left out, so the views drawn before keep their ids
 const DEFAULT_IDENTITY = { type: 'u' };
 // arguments that name the view of one tool only, with their default there
-const TOOL_IDENTITY = { insert_plan_symbols: { prefix: 'SU-' } };
+// (seen, look: what the SketchUp file shows - its plan, its ceiling, one of its elevations - each a view of its own)
+const TOOL_IDENTITY = { insert_plan_symbols: { prefix: 'SU-', seen: 'plan', look: null } };
 // what a call says about this one run, not about the view
 const NOT_KEPT = new Set(['plan', 'update', 'dry_run', 'confirmed', 'at', 'csv_path', 'xlsx_path', 'json_path', 'compare_with']);
 // the building of draw_plan is kept once, as the plan of the drawing: its view keeps how it was drawn

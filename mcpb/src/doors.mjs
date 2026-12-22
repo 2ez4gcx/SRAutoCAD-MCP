@@ -50,12 +50,13 @@ function doorUse(M, op) {
  * The schedule: one elevation per type (frame, leaves, opening direction dashed: the lines meet on the hinge side,
  * glazing, width/height/sill dimensions, its tag and count), then the table (tag, kind, size, sill, count by floor,
  * description). materials: {tag: description} replaces the default description of a type (listed as assumed).
+ * types: the types themselves instead of a plan (modelDoorTypes of modelview.mjs).
  */
-export function doorSchedule({ spec, scale = 50, materials = {}, lang = 'vi', at = [0, 0] }) {
+export function doorSchedule({ spec, types: given = null, scale = 50, materials = {}, lang = 'vi', at = [0, 0] }) {
   const sc = scale;
   const out = [], assumed = [];
-  const B = buildBuilding(spec);
-  const types = new Map();
+  const B = given ? [] : buildBuilding(spec);
+  const types = new Map((given ?? []).map((t, k) => [k, t]));
   for (const f of B) {
     for (const op of f.M.openings) {
       if (!['door', 'double_door', 'sliding', 'window'].includes(op.type)) continue;

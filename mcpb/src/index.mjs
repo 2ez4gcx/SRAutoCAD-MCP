@@ -24,7 +24,8 @@ import { buildPlan, planAssumptions, PlanError } from './plan.mjs';
 import { capsWidth, coverSheet, detailCallout, dimStyleName, drawingList, FIELD, fitScale, PROJECT_PROPS, projectValues, titleBlockFits, layerSpecs, layerStyles, LAYERS, PAPERS, ROLE, styleParams, TEXT_STYLE, setDrawingLanguage, titleBlock, viewStyles, viewTitle, ROOM } from './standards.mjs';
 import { beamDetail, beamSchedule, footingDetail, framingPlan, rcSection, rebarSchedule, structureNotes } from './structure.mjs';
 import { symbolDef } from './symbols.mjs';
-import { alignment, alreadyThere, packPieces, piecesBounds, planSymbolBlocks, shapeCode, symbolUpdate, unpackPieces } from './plansymbols.mjs';
+import { alignment, alreadyThere, packPieces, pieceLines, piecesBounds, planSymbolBlocks, shapeCode, symbolUpdate, unpackPieces } from './plansymbols.mjs';
+import { doorSets, fileKind, frameOf, heightTexts, joinBox, linesBox, lineRow, linesUpdate, lookName, modelDoorTypes, modelLines, PARTS, unknownParts } from './modelview.mjs';
 import { doorSchedule } from './doors.mjs';
 import { roofPlan } from './roof.mjs';
 import { pitchedRoofPlan } from './roofs.mjs';
@@ -349,8 +350,9 @@ const server = new McpServer(
         'lighting_calc (illuminance of the ceiling plan lights per room against TCVN 7114-1); ' +
         'finishes default by kind of room (the results list them as assumed). Material codes as in SketchUp MCP: FL floor, SK skirting, ' +
         'WL wall, CL ceiling, JN joinery, FN furniture, SN sanitary, EQ equipment, LT lighting; one code = one specification.',
-      '3b. Furniture of a SketchUp model: SketchUp MCP plan_symbols writes the JSON, insert_plan_symbols draws it as blocks (align: two places ' +
-        'the model and the plan both have); never trace it as lines. The model changed: write the JSON again and call it with update: true ' +
+      '3b. A SketchUp model in 2D: SketchUp MCP plan_symbols (plan; with ceiling: the ceiling plan) and elevation_symbols write the JSON, insert_plan_symbols ' +
+        'draws each file: furniture as blocks, walls, doors, ceiling, heights (align: two places the model and the plan both have); never trace it as lines, and ' +
+        'tell the user what not_drawn lists. draw_door_schedule makes its door schedule. The model changed: write the JSON again and call it with update: true ' +
         '(dry_run first shows what changes); then furniture_schedule with update: true. Cable trays, conduit and data runs: ' +
         'draw_cable_tray_plan over the plan that is there, then cable_tray_schedule for the bill.',
       '3c. Services: draw_hvac_plan (air conditioning, ventilation) then hvac_schedule; draw_fire_plan (alarm, water, escape: ask for the use of the ' +
@@ -496,6 +498,28 @@ async function cloudEdit(out, rev, boxes, scale = 100, send = call) {
   return out;
 }
 
+/** The JSON file of a SketchUp model (plan_symbols, elevation_symbols). */
+async function modelFile(file, tool) {
+  let d;
+  try {
+    d = JSON.parse(await fs.readFile(path.resolve(file), 'utf8'));
+  } catch (e) {
+    throw new Error(`${tool}: cannot read ${file}: ${e.message}`);
+  }
+  if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error(`${tool}: ${file} is not a file of SketchUp MCP plan_symbols or elevation_symbols`);
+  return d;
+}
+/** What names the view of a call beside its arguments: a SketchUp file says itself whether it is a plan, a ceiling or which elevation. */
+async function namedBy(tool, args) {
+  if (tool !== 'insert_plan_symbols' || !args?.json_path) return args;
+  try {
+    const d = await modelFile(args.json_path, tool), seen = fileKind(d);
+    return { ...args, seen, ...(seen === 'elevation' ? { look: lookName(d.view.look) } : {}) };
+  } catch {
+    return args; // the tool itself says what is wrong with the file
+  }
+}
+
 /** The call of a view tool: what the drawing knows of its views, the view to replace, the plan of the drawing. */
 async function viewCall(tool, args, run) {
   if (args?.dry_run) {
@@ -519,7 +543,7 @@ async function viewCall(tool, args, run) {
   } catch {
     return run(); // a bridge that keeps no views (older than the server): the tool draws as it always did
   }
-  const base = viewId(tool, args);
+  const base = viewId(tool, await namedBy(tool, args));
   const old = args.update ? viewToReplace(known.views, tool, base, args.update) : null;
   const ctx = {
     tool, base, old, update: !!args.update, id: old ? old.id : freeId(base, known.ids), args: keptArgs(tool, args), views: known.views,
@@ -615,7 +639,7 @@ const NOT_GATED = new Set(['purge_drawing', 'install_autocad_bridge']);
 async function replacesView(tool, args) {
   try {
     const known = parseViews(await call('view_list', { keys: ['plan_hash'] }));
-    return !!viewToReplace(known.views, tool, viewId(tool, args), args.update);
+    return !!viewToReplace(known.views, tool, viewId(tool, await namedBy(tool, args)), args.update);
   } catch {
     return false;
   }
@@ -1987,82 +2011,215 @@ const outdated = (tool) => {
 /** A list for a result: how many, and the first of them. */
 const few = (l, n = 25) => (l.length ? { count: l.length, pieces: l.slice(0, n), ...(l.length > n ? { more: l.length - n } : {}) } : undefined);
 
+/** The lines, texts and hatches of a view as they are in the drawing now. */
+async function linesOf(id) {
+  const out = [];
+  for (let offset = 0; ;) {
+    const q = await sendNow('query_entities', { views: [id], types: ['LWPOLYLINE', 'POLYLINE', 'TEXT', 'HATCH'], detail: true, limit: 2000, offset });
+    out.push(...(q.entities || []).filter((e) => e.view === id));
+    if (!q.next_offset) return out;
+    offset = q.next_offset;
+  }
+}
+/** The layer of the walls that stand in a box of the drawing already, or null. */
+async function wallsThere(box, layers) {
+  const q = await sendNow('query_entities', { types: ['LINE', 'LWPOLYLINE', 'POLYLINE'], layers: [...new Set([...layers, '*WALL*', '*TUONG*', '*TƯỜNG*'])], window: [box.slice(0, 2), box.slice(2)], limit: 1 });
+  return q.matched ? q.entities?.[0]?.layer ?? 'A-WALL' : null;
+}
+const FILE_KIND = { plan: 'a plan', ceiling: 'a ceiling plan', elevation: 'an elevation' };
+
 server.registerTool('insert_plan_symbols', {
   description:
-    'Furniture of a SketchUp model as blocks: reads the JSON file of SketchUp MCP plan_symbols (json_path) and makes one ' +
+    'Draws a SketchUp model in 2D from the JSON file of SketchUp MCP plan_symbols or elevation_symbols (json_path). Furniture: one ' +
     'block per kind of piece and one insert per piece at its place, turn and mirror, on its layer (A-FURN loose furniture, ' +
-    'A-FLOR-CASE joinery, A-FLOR-FIXT sanitary, A-EQPM equipment, cut lines A-FURN-CUT inside the blocks). Use it to draw ' +
-    'the furniture of a plan made from a 3D model: never trace furniture as loose lines or outlines. ' +
-    'align puts the model on the plan from two places both have (two grid crossings, two corners far apart): {model: [[x, y], ' +
+    'A-FLOR-CASE joinery, A-FLOR-FIXT sanitary, A-EQPM equipment, cut lines A-FURN-CUT inside the blocks); never trace ' +
+    'furniture as loose lines or outlines. The rest of the file is drawn too, on its layers: building (cut walls and columns with ' +
+    'their hatch, doors, glass, stairs), ceiling (its outlines, lights, diffusers ...) and heights (its levels, "+2700"). parts names ' +
+    'what to draw. The walls are left out when the drawing has walls there or align is given (the plan has its own), unless parts ' +
+    'asks for them; not_drawn in the result names everything of the file that was not drawn: tell the user. ' +
+    'A plan goes at the coordinates of the model; a ceiling plan (over a plan) and an elevation go beside the drawing with a title, ' +
+    'or with their lower left corner at at; each is a view of its own and is not counted by furniture_schedule. Give every ' +
+    'elevation a name (its room). The doors of the file make a door schedule: draw_door_schedule. ' +
+    'align puts the model on a plan from two places both have (two grid crossings, two corners far apart): {model: [[x, y], ' +
     '[x, y]], plan: [[x, y], [x, y]]}: the offset and the turn are worked out, and two points that are not the same places are ' +
     'refused; one pair gives the offset only (rotation: degrees when the model is turned). offset [dx, dy]: a known shift. ' +
-    'The model changed: write the JSON again and call with update: true: only the pieces that were added, removed, moved or ' +
-    'exchanged in the model are drawn again and the kinds whose shape changed are redefined; align, offset, layers, tag_layers ' +
-    'and only are kept from the first call unless given. Pieces the model did not change stay as they are in the drawing, ' +
+    'The model changed: write the JSON again and call with update: true: only the pieces and lines that were added, removed, moved or ' +
+    'exchanged in the model are drawn again and the kinds whose shape changed are redefined; how it was placed and drawn (align, offset, ' +
+    'layers, parts, scale ...) is kept from the first call unless given. What the model did not change stays as it is in the drawing, ' +
     'also when moved, erased or copied there by hand (hand_edits: "discard" makes the drawing the model again). The result ' +
     'lists the changes and the edits kept; dry_run with update shows them before anything is drawn. Without update, pieces ' +
     'that already stand in the drawing are not drawn a second time. prefix goes before every block name (default "SU-") so ' +
     'the pieces of two models never share a block; name tells two sets of one model apart (a floor); layers {from: to} ' +
-    'renames layers; tag_layers puts each piece on the tag of the model; only [symbol names]; replace redefines blocks of ' +
-    'the same name already in the drawing. Two Undo steps: the blocks, then the inserts. furniture_schedule counts the pieces.',
+    'renames layers; tag_layers puts each piece on the tag of the model; only [symbol names]: just these pieces; replace redefines blocks of ' +
+    'the same name already in the drawing. Two Undo steps: the blocks, then the drawing. furniture_schedule counts the pieces.',
   inputSchema: {
-    json_path: Str, prefix: opt(Str), name: opt(Str).describe('Name of this set of pieces, e.g. "Tầng 2"'),
+    json_path: Str, prefix: opt(Str), name: opt(Str).describe('Name of this set of pieces, e.g. "Tầng 2"; of an elevation: its room'),
+    parts: opt(jsonish(z.array(z.enum(['pieces', 'building', 'ceiling', 'heights'])).min(1))).describe('What to draw of the file (default all it has; building: walls, columns, doors, glass, stairs)'),
     align: opt(jsonish(z.object({ model: z.array(Point).min(1).max(2), plan: z.array(Point).min(1).max(2), rotation: opt(z.number()) }))).describe('{model: [[x, y], [x, y]], plan: [[x, y], [x, y]]}: the same two places in the model and in the drawing'),
-    offset: opt(Point), layers: opt(z.record(z.string(), z.string())),
+    offset: opt(Point), at: opt(Point).describe('Lower left corner of what is drawn, instead of offset'), layers: opt(z.record(z.string(), z.string())),
     tag_layers: opt(z.boolean()), only: opt(z.array(z.string())), replace: z.boolean().default(false),
+    hatch: opt(z.boolean()).describe('Hatch the cut walls and columns (default true)'),
+    scale: opt(z.number().positive()).describe('Plot scale of the heights, hatches and title (default 50)'), title: opt(z.string()).describe('Title under it; "" for none'),
     hand_edits: z.enum(['keep', 'discard']).default('keep').describe('With update: what was moved, erased or copied by hand in the drawing stays (keep) or goes back to the model (discard)'),
-    dry_run: z.boolean().default(false),
+    language: opt(Lang), dry_run: z.boolean().default(false),
   },
   annotations: EDIT,
 }, async (args) => {
   const tool = 'insert_plan_symbols';
   if (args.align && args.offset) throw new Error(`${tool}: give align or offset, not both (align works the offset out)`);
-  let data;
-  try {
-    data = JSON.parse(await fs.readFile(path.resolve(args.json_path), 'utf8'));
-  } catch (e) {
-    throw new Error(`${tool}: cannot read ${args.json_path}: ${e.message}`);
-  }
+  if (args.at && (args.align || args.offset)) throw new Error(`${tool}: give at, align or offset: one of them says where the drawing goes`);
+  const data = await modelFile(args.json_path, tool), kind = fileKind(data);
+  if (args.align && kind === 'elevation') throw new Error(`${tool}: this file is an elevation: it does not lie on the plan. Give at (its lower left corner), or nothing for a free place`);
   return exclusive(async () => {
     const ctx = viewStore.getStore();
     let old = ctx?.old ?? null, views = ctx?.views ?? null;
-    if (args.update) {
-      if (!(await bridgeAtLeast(sendNow, '1.9.0'))) throw new Error(`${tool}: update needs the bridge 1.9.0 or later in AutoCAD: run install_autocad_bridge, then restart AutoCAD`);
-      if (!ctx) {
+    const base = ctx?.base ?? viewId(tool, await namedBy(tool, args));
+    if (args.update && !(await bridgeAtLeast(sendNow, '1.9.0'))) throw new Error(`${tool}: update needs the bridge 1.9.0 or later in AutoCAD: run install_autocad_bridge, then restart AutoCAD`);
+    if (!ctx) {
+      try {
         views = parseViews(await sendNow('view_list', {})).views;
-        old = viewToReplace(views, tool, viewId(tool, args), args.update);
+      } catch (e) {
+        if (args.update) throw e; // a dry run of a first insert works without AutoCAD
       }
+      if (args.update) old = viewToReplace(views, tool, base, args.update);
     }
+    if (old?.extra?.kind && old.extra.kind !== kind) throw new Error(`${tool}: the view "${old.id}" is ${FILE_KIND[old.extra.kind]} and this file is ${FILE_KIND[kind]}: give the file of that view`);
     // an update keeps how the pieces were placed the first time, unless the call says otherwise
     const a = { prefix: old?.args?.prefix ?? 'SU-' };
-    for (const k of ['align', 'offset', 'layers', 'tag_layers', 'only', 'name']) if (old?.args?.[k] != null && !((k === 'align' && args.offset) || (k === 'offset' && args.align))) a[k] = old.args[k];
-    for (const k of ['prefix', 'align', 'offset', 'layers', 'tag_layers', 'only', 'name']) if (args[k] != null) a[k] = args[k];
-    const al = a.align ? engine(tool, () => alignment(a.align)) : null;
-    let r;
-    try {
-      r = planSymbolBlocks(data, { prefix: a.prefix, offset: al ? al.offset : a.offset, rotation: al?.rotation, layers: a.layers, tag_layers: a.tag_layers, only: a.only });
-    } catch (e) {
-      throw new Error(`${tool}: ${e.message}`);
-    }
-    const { by_symbol: bySymbol, ...summary } = r.summary;
-    const warnings = [...r.warnings, ...(al?.notes ?? [])];
-    const out = {
-      ...summary, ...(old ? {} : { by_symbol: bySymbol }), layers: args.dry_run ? r.layers : undefined,
-      placed: al ? { offset: al.offset, rotation: al.rotation, error_mm: al.error } : undefined, extent: piecesBounds(r) ?? undefined,
+    const kept0 = ['align', 'offset', 'layers', 'tag_layers', 'only', 'name', 'parts', 'hatch', 'scale', 'title', 'language'];
+    for (const k of kept0) if (old?.args?.[k] != null && !((k === 'align' || k === 'offset') && (args.align || args.offset || args.at))) a[k] = old.args[k];
+    for (const k of ['prefix', ...kept0]) if (args[k] != null) a[k] = args[k];
+    const sc = a.scale ?? 50, lang = a.language ?? language;
+    let al = a.align ? engine(tool, () => alignment(a.align)) : null;
+
+    // the parts of the file to draw, and why one is not
+    const has = {
+      pieces: !!data?.symbols?.length && !!data?.instances?.length, building: !!data?.building?.entities?.length,
+      ceiling: !!data?.ceiling?.entities?.length, heights: !!data?.ceiling?.levels?.length,
     };
-    const done = (more) => text({ ...out, ...more, warnings: warnings.length ? warnings : undefined });
-    if (!r.blocks.length) return done({ drawn: 0 });
-    const names = [...new Set(r.inserts.map((i) => i.name))];
-    // the drawing as it is: needed for an update; without one it is only asked whether the pieces are there already
-    let live = null, info = null;
+    const parts = new Set((a.parts ?? (a.only ? ['pieces'] : PARTS)).filter((p) => has[p])), notDrawn = {};
+    let r = null, L = null;
+    // the files of one model name their symbols alike, but a ceiling, an elevation or another floor may draw another shape
+    // under a name: it gets a block of its own (NAME.2). A block two sets shared is redefined for both when the model changed.
+    const sets = (views ?? []).filter((v) => v.tool === tool && v.entities > 0 && v.id !== old?.id && v.extra?.shapes), named = {}, wasShape = old?.extra?.shapes ?? {};
+    const nameFor = (n, code) => {
+      const clash = (m) => sets.some((v) => v.extra.shapes[m] && v.extra.shapes[m] !== code && v.extra.shapes[m] !== wasShape[m]);
+      let m = old?.extra?.names?.[n] ?? n;
+      for (let k = 2; !args.replace && clash(m); k++) m = `${n}.${k}`;
+      if (m !== n) named[n] = m;
+      return m;
+    };
+    const read = () => {
+      const place = { offset: al ? al.offset : a.offset, rotation: al?.rotation, layers: a.layers };
+      try {
+        const whole = parts.has('pieces') || !Array.isArray(data?.symbols) || !Array.isArray(data?.instances);
+        r = planSymbolBlocks(whole ? data : { ...data, symbols: [], instances: [] }, { ...place, prefix: a.prefix, tag_layers: a.tag_layers, only: a.only, nameFor });
+      } catch (e) {
+        throw new Error(`${tool}: ${e.message}`);
+      }
+      L = modelLines(data, { ...place, scale: sc, hatch: a.hatch !== false, lang });
+    };
+    const boxNow = () => joinBox(piecesBounds(r), linesBox([...(parts.has('building') ? L.building : []), ...(parts.has('ceiling') ? L.ceiling : [])]));
+    read();
+
+    let info = null;
     try {
       info = await sendNow('drawing_info', {});
-      live = old ? (await insertsOf({ views: [old.id] })).filter((e) => e.view === old.id) : names.length ? await insertsOf({ block_names: args.update && a.prefix ? [...names, `${a.prefix}*`] : names }) : [];
     } catch (e) {
-      if (args.update || !args.dry_run) throw e; // a dry run of a first insert works without AutoCAD
+      if (args.update || !args.dry_run) throw e;
+    }
+    // a ceiling plan and an elevation do not lie on the furniture of the plan: beside the drawing, unless the call places them
+    const free = kind !== 'plan' && !old && !args.at && !a.align && !a.offset;
+    if (free && !args.update) {
+      const twin = viewToReplace(views ?? [], tool, base, true);
+      if (twin) {
+        return text({
+          drawn: 0, already_there: twin.id,
+          next: `this drawing has ${FILE_KIND[kind]} of these arguments already (${twin.id}): nothing was drawn. The model changed: call again with update: true. Another ${kind === 'elevation' ? 'room' : 'ceiling'}: give it a name (name) or a place (at).`,
+        });
+      }
+    }
+    let apart = false;
+    if (args.at || free) {
+      const b = boxNow(), e = info?.extents;
+      const taken = e && b && b[0] < e.max[0] && b[2] > e.min[0] && b[1] < e.max[1] && b[3] > e.min[1];
+      const at = args.at ?? (b && e && (kind === 'elevation' || taken) ? (await freeSpot(null, sc)).at : null);
+      if (at && b) {
+        a.offset = [Math.round(at[0] - b[0]), Math.round(at[1] - b[1])];
+        apart = true;
+        read();
+      }
+    }
+    if (parts.has('building') && !a.parts) {
+      let why = null;
+      if (old && !old.extra?.lines) why = 'this set was drawn without them';
+      else if (a.align) why = 'the plan it is aligned to has its own';
+      else if (info && !old?.extra?.building) {
+        const box = linesBox(L.building), there = box ? await wallsThere(box, L.building.map((e) => e.layer).filter((l) => /WALL/i.test(l))) : null;
+        if (there) why = `the drawing has walls there already (layer ${there})`;
+      }
+      if (why) {
+        parts.delete('building');
+        a.parts = PARTS.filter((p) => p !== 'building');
+        notDrawn.building = `the walls, columns, doors, glass and stairs of the file: ${why}. To draw them: parts ${JSON.stringify(PARTS.filter((p) => has[p]))}${old || args.dry_run ? '' : ' with update: true'}`;
+      }
+    }
+    for (const p of PARTS) if (has[p] && !parts.has(p) && !notDrawn[p]) notDrawn[p] = a.only && !a.parts ? 'only names the pieces to draw' : 'not in parts';
+
+    // the lines: under the pieces the walls, over them the ceiling, its heights, the floor line and the title
+    const under = parts.has('building') ? [...L.hatches, ...L.building] : [], over = parts.has('ceiling') ? [...L.ceiling] : [];
+    let heights = null;
+    if (parts.has('heights')) {
+      const pts = L.levels.map((l) => l.at), closed = (l) => l.map((e) => (e.closed ? [...e.points, e.points[0]] : e.points));
+      heights = heightTexts(L.levels, sc, { before: old?.extra?.lines, hard: info && !apart ? await textsThere(pts, 30 * sc) : [], lines: [...pieceLines(r), ...closed(under.filter((e) => e.points)), ...closed(over)] });
+      over.push(...heights.entities);
+      if (heights.left_out.length) notDrawn.heights = { why: 'no room clear of the lines and texts: a smaller scale number, or write them by hand', ...few(heights.left_out) };
+    }
+    const box = boxNow();
+    if (box) {
+      const look = kind === 'elevation' ? lookName(data.view.look) : null;
+      if (a.title === undefined && kind === 'elevation') a.title = /mặt đứng|elevation/i.test(a.name ?? '') ? a.name : [`${lang === 'en' ? 'ELEVATION' : 'MẶT ĐỨNG'}${look ? ` ${look}` : ''}`, a.name].filter(Boolean).join(' - ');
+      if (a.title === undefined && kind === 'ceiling' && (apart || free)) a.title = [lang === 'en' ? 'REFLECTED CEILING PLAN' : 'MẶT BẰNG TRẦN', a.name].filter(Boolean).join(' - ');
+      over.push(...frameOf({ kind, box, floor: a.offset?.[1] ?? 0, title: a.title, scale: sc, lang }));
+    }
+    const lines = [...under, ...over];
+
+    // what the file has and nothing here draws
+    const unknown = unknownParts(data);
+    if (unknown.length) notDrawn.unknown = `parts of the file this version does not know: ${unknown.join(', ')}`;
+    if (kind === 'ceiling' && !has.ceiling) notDrawn.ceiling = 'the file has no ceiling outline: SketchUp MCP found no ceiling in the model (tag it CL-01 ..., or name it "ceiling")';
+    if (data?.building && !has.building) notDrawn.building = 'the building part of the file is empty: SketchUp MCP found no walls at that height';
+    if (L.dropped) notDrawn.lines = `${L.dropped} lines of the building or the ceiling that are not polylines of two points or more`;
+    if (L.unread) notDrawn.unread = `${L.unread} parts of the building SketchUp MCP could not read`;
+    if (Array.isArray(data.hidden_pieces) && data.hidden_pieces.length) notDrawn.hidden_pieces = { why: 'wholly behind other pieces in this elevation', ...few(data.hidden_pieces.map((h) => ({ name: h?.symbol ?? '?' }))) };
+
+    const { by_symbol: bySymbol, ...summary } = r.summary;
+    const warnings = [...r.warnings, ...(al?.notes ?? [])];
+    if (parts.has('building') && L.uncut) warnings.push(`${L.uncut} doors stand in walls the model does not cut there: the wall lines run through them, as in the model`);
+    const doorsChanged = JSON.stringify(old?.extra?.doors ?? []) !== JSON.stringify(L.doors);
+    const out = {
+      shows: kind === 'plan' ? undefined : kind, ...summary, ...(old ? {} : { by_symbol: bySymbol }),
+      building: parts.has('building') ? L.counts : undefined, ceiling: parts.has('ceiling') || heights ? { lines: parts.has('ceiling') ? L.ceiling.length : 0, heights: heights?.entities.length ?? 0 } : undefined,
+      doors: L.doors.length ? L.doors.length : undefined, title: a.title || undefined,
+      layers: args.dry_run ? [...new Set([...r.layers, ...lines.map((e) => e.layer)])] : undefined,
+      placed: al ? { offset: al.offset, rotation: al.rotation, error_mm: al.error } : a.offset ? { offset: a.offset } : undefined, extent: box?.map(Math.round),
+      not_drawn: Object.keys(notDrawn).length ? notDrawn : undefined,
+      own_blocks: Object.keys(named).length ? { ...named, note: 'another set of this drawing has another shape under these names: this one got blocks of its own' } : undefined,
+    };
+    const done = (more) => text({ ...out, ...more, warnings: warnings.length ? warnings : undefined });
+    if (!r.blocks.length && !(parts.has('building') || parts.has('ceiling') || heights?.entities.length)) return done({ drawn: 0 });
+    const plain = new Map(Object.entries(named).map(([n, m]) => [m, n])), names = [...new Set(r.inserts.flatMap((i) => [i.name, plain.get(i.name) ?? i.name]))];
+    // the drawing as it is: needed for an update; without one it is only asked whether the pieces are there already
+    let live = null, liveLines = [];
+    if (info) {
+      live = old ? (await insertsOf({ views: [old.id] })).filter((e) => e.view === old.id) : names.length ? await insertsOf({ block_names: args.update && a.prefix ? [...names, `${a.prefix}*`] : names }) : [];
+      if (old) liveLines = await linesOf(old.id);
     }
     if (live && !args.update) {
-      const n = alreadyThere(live, r.inserts);
+      // a lamp is in the plan and in the ceiling: a set of another kind is not this one drawn before
+      const apartKind = new Set(sets.filter((v) => (v.extra.kind ?? 'plan') !== kind).map((v) => v.id));
+      live = live.filter((i) => !apartKind.has(i.view));
+      const n = Math.max(alreadyThere(live, r.inserts), alreadyThere(live, r.inserts.map((i) => ({ ...i, name: plain.get(i.name) ?? i.name }))));
       if (n) {
         return done({
           drawn: 0, already_there: n,
@@ -2071,12 +2228,12 @@ server.registerTool('insert_plan_symbols', {
       }
     }
     const x = out.extent, e = info?.extents;
-    if (x && e && !old && (x[0] > e.max[0] || x[2] < e.min[0] || x[1] > e.max[1] || x[3] < e.min[1]))
+    if (x && e && !old && !apart && (x[0] > e.max[0] || x[2] < e.min[0] || x[1] > e.max[1] || x[3] < e.min[1]))
       warnings.push(`the pieces land at [${x.join(', ')}], outside what the drawing has (${[...e.min.slice(0, 2), ...e.max.slice(0, 2)].map(Math.round).join(', ')}): the model and the plan do not share their origin. Give align with two places both have${args.dry_run ? '' : ', with update: true'}`);
     const codes = Object.fromEntries(r.blocks.map((b) => [b.name, shapeCode(b)]));
     const was = old?.extra?.shapes ?? {};
     const reshaped = old ? r.blocks.filter((b) => was[b.name] && was[b.name] !== codes[b.name]).map((b) => b.name) : [];
-    let u = null;
+    let u = null, lu = null;
     if (args.update) {
       // pieces no view owns (drawn by a version that kept none) are taken in; those of another view are not touched
       // and those far from this set (another floor drawn with the same blocks) neither
@@ -2087,15 +2244,19 @@ server.registerTool('insert_plan_symbols', {
       if (old || mine.length) {
         const before = old ? unpackPieces(old.extra?.pieces) : null;
         u = symbolUpdate({ before, live: mine, now: r.inserts, hand: args.hand_edits });
-        const c = u.changes, h = u.hand;
+        if (old) lu = linesUpdate({ before: old.extra?.lines ?? [], live: liveLines, now: lines, hand: args.hand_edits });
+        const c = u.changes, h = u.hand, l = lu?.changes;
         out.changes = {
           same: c.same, added: few(c.added), removed: few(c.removed), moved: few(c.moved), swapped: few(c.swapped), reshaped: reshaped.length ? reshaped : undefined,
-          none: !c.added.length && !c.removed.length && !c.moved.length && !c.swapped.length && !reshaped.length ? true : undefined,
+          lines: l && (l.added || l.removed) ? { ...l, note: 'walls, ceiling, heights, title' } : undefined,
+          none: !c.added.length && !c.removed.length && !c.moved.length && !c.swapped.length && !reshaped.length && !l?.added && !l?.removed ? true : undefined,
         };
-        if (h && (h.moved.length || h.erased.length || h.added.length || h.overridden.length)) {
+        const byHand = h && (h.moved.length || h.erased.length || h.added.length || h.overridden.length), lineEdits = args.hand_edits === 'keep' && lu ? lu.edited + lu.missing : 0;
+        if (byHand || lineEdits) {
           out.kept_edits = {
-            moved_by_hand: few(h.moved), erased_by_hand: few(h.erased), added_by_hand: few(h.added), model_won: few(h.overridden),
-            note: 'edits made in the drawing on pieces the model did not change are kept (hand_edits: "discard" puts the model back); model_won: moved by hand, but the model moved or removed them too',
+            ...(byHand ? { moved_by_hand: few(h.moved), erased_by_hand: few(h.erased), added_by_hand: few(h.added), model_won: few(h.overridden) } : {}), lines: lineEdits || undefined,
+            note: 'edits made in the drawing on what the model did not change are kept (hand_edits: "discard" puts the model back)'
+              + `${byHand ? '; model_won: moved by hand, but the model moved or removed them too' : ''}${lineEdits ? '; lines: walls, ceiling lines or texts changed or erased by hand' : ''}`,
           };
         }
         const others = (views ?? []).filter((v) => v.tool === tool && v.entities > 0 && v.id !== old?.id);
@@ -2103,28 +2264,34 @@ server.registerTool('insert_plan_symbols', {
       }
     }
     if (args.dry_run) return done({ dry_run: true, drawn: 0 });
-    if (u && old && !u.insert.length && !u.erase.length && out.changes.none && !args.replace) return done({ drawn: 0, view: { id: old.id }, next: 'the model and the drawing agree: nothing was drawn' });
+    if (u && old && !u.insert.length && !u.erase.length && !lu.draw.length && !lu.erase.length && out.changes.none && !args.replace) return done({ drawn: 0, view: { id: old.id }, next: 'the model and the drawing agree: nothing was drawn' });
 
     const styles = withStyles({}).layer_styles;
     // a first insert keeps the blocks the drawing has; an update brings the kinds whose shape changed (or is not known) up to the model
     const again = (b) => args.replace || (!!u && was[b.name] !== codes[b.name]);
-    const d = await sendNow('define_blocks', { blocks: r.blocks.map((b) => ({ ...b, replace: again(b), layer_styles: styles })) });
+    const toDraw = lu ? new Set(lu.draw) : null, now = (l) => (toDraw ? l.filter((s) => toDraw.has(s)) : l);
+    const written = now(over).some((s) => s.type === 'text') ? { styles: { text_style: { ...styleParams({ scale: sc }).text_style, set_current: false } } } : {};
+    const d = r.blocks.length || written.styles ? await sendNow('define_blocks', { blocks: r.blocks.map((b) => ({ ...b, replace: again(b), layer_styles: styles })), ...written }) : null;
     // blocks kept as they were though the file has another shape (or one nobody recorded)
     const known = (name) => (views ?? []).some((v) => v.tool === tool && v.extra?.shapes?.[name] === codes[name]);
     const kept = (d?.kept ?? []).filter((n) => !known(n));
     if (ctx) {
       ctx.args = keptArgs(tool, a);
-      ctx.extra.pieces = packPieces(r.inserts);
       const stale = new Set(kept);
-      ctx.extra.shapes = Object.fromEntries(Object.entries(codes).filter(([n]) => !stale.has(n)));
+      Object.assign(ctx.extra, {
+        kind, pieces: packPieces(r.inserts), shapes: Object.fromEntries(Object.entries(codes).filter(([n]) => !stale.has(n))), lines: lines.map(lineRow), ...(Object.keys(named).length ? { names: named } : {}),
+        ...(parts.has('building') ? { building: true } : {}), ...(L.doors.length ? { doors: L.doors } : {}),
+      });
       if (u) {
         ctx.pieces = true;
         ctx.adopt = old ? [] : u.keep;
       }
     }
-    const w = await sendNow('draw_entities', { entities: u ? u.insert : r.inserts, ...(u?.erase.length ? { erase: u.erase } : {}), layer_styles: styles });
+    const erase = [...(u?.erase ?? []), ...(lu?.erase ?? [])];
+    const w = await sendNow('draw_entities', { entities: [...now(under), ...(u ? u.insert : r.inserts), ...now(over)], ...(erase.length ? { erase } : {}), layer_styles: styles });
+    const stale = [kind === 'plan' ? outdated('furniture_schedule') : null, doorsChanged && (views ?? []).some((v) => v.tool === 'draw_door_schedule' && v.args?.source === 'model') ? outdated('draw_door_schedule') : null].filter(Boolean);
     return done({
-      to_update: outdated('furniture_schedule'), drawn: w.count, erased: u ? w.erased ?? 0 : undefined, bounds: w.bounds ?? undefined, defined: d?.defined?.length ?? 0,
+      to_update: stale.length ? stale.join('; ') : undefined, drawn: w.count, erased: u ? w.erased ?? 0 : undefined, bounds: w.bounds ?? undefined, defined: d?.defined?.length ?? 0,
       kept: kept.length ? { count: kept.length, names: kept.slice(0, 40), note: 'blocks already in the drawing and kept as they were: pass replace: true to redefine them, or another prefix' } : undefined,
     });
   });
@@ -4053,18 +4220,64 @@ server.registerTool('draw_door_schedule', {
     'Door and window schedule of the architectural set (bảng thống kê cửa đi, cửa sổ) from the plan of draw_plan: every type ' +
     '(by tag, kind and size, on every floor) drawn in elevation with its frame, leaves and opening direction (dashed lines ' +
     'meet on the hinge side), glazing, width / height / sill dimensions, its tag and count, then the table: tag, kind, W x H, ' +
-    'sill, count by floor, description. materials {tag: description} replaces the default descriptions (listed as assumed).',
-  inputSchema: { materials: opt(Obj), scale: z.number().positive().default(50), at: opt(Point), plan: opt(Obj), language: opt(Lang), dry_run: z.boolean().default(false) },
+    'sill, count by floor, description. materials {tag: description} replaces the default descriptions (listed as assumed). ' +
+    'A drawing without a plan of draw_plan takes the doors of the SketchUp files insert_plan_symbols drew (source: "model"; json_path ' +
+    'reads them from a file): sizes and counts from the model, types tagged D1, D2 ... unless the name of the door starts with its tag; how ' +
+    'they open is assumed. tags: true writes those tags at the doors on the plan.',
+  inputSchema: {
+    materials: opt(Obj), source: opt(z.enum(['auto', 'plan', 'model'])).describe('auto (default): the plan of draw_plan, else the doors of the SketchUp model'),
+    json_path: opt(Str).describe('Doors of this SketchUp MCP plan_symbols file'), tags: z.boolean().default(false).describe('With the doors of the model: their tags on the plan'),
+    scale: z.number().positive().default(50), at: opt(Point), plan: opt(Obj), language: opt(Lang), dry_run: z.boolean().default(false),
+  },
   annotations: EDIT,
 }, (args) => exclusive(async () => {
-  const spec = planFor(args, 'draw_door_schedule');
-  const sc = args.scale;
-  const make = (at) => doorSchedule({ spec, scale: sc, materials: args.materials ?? {}, lang: args.language ?? language, at });
-  const r0 = engine('draw_door_schedule', () => make([0, 0]));
-  if (args.dry_run) return dryRun(r0.assumed, { types: r0.rows });
+  const tool = 'draw_door_schedule', sc = args.scale, lang = args.language ?? language, ctx = viewStore.getStore();
+  const source = args.source ?? ctx?.old?.args?.source ?? 'auto';
+  let sets = null, note;
+  if (args.json_path) {
+    if (args.plan) throw new Error(`${tool}: give plan or json_path, not both`);
+    const L = modelLines(await modelFile(args.json_path, tool));
+    if (!L.doors.length) throw new Error(`${tool}: ${args.json_path} lists no doors (building.openings): write the file with plan_symbols and its building part`);
+    sets = [{ name: '', doors: L.doors }];
+  } else if (!args.plan && source !== 'plan') {
+    let views = ctx?.views ?? [], planned = !!ctx?.storedHash;
+    if (!ctx) {
+      try {
+        const k = parseViews(await sendNow('view_list', { keys: ['plan_hash'] }));
+        views = k.views;
+        planned = !!k.planHash;
+      } catch {
+        // a dry run without AutoCAD: the plan of the session
+      }
+    }
+    const found = doorSets(views), n = found.reduce((t, s) => t + s.doors.length, 0);
+    if (source === 'model' && !n) throw new Error(`${tool}: no doors of a SketchUp model in this drawing: draw its plan_symbols file with insert_plan_symbols (its building part lists the doors), or give json_path`);
+    if (n && (source === 'model' || !planned)) sets = found;
+    else if (n) note = `counted from the plan of draw_plan; the SketchUp model lists ${n} doors as well (source: "model")`;
+  }
+  if (args.tags && (!sets || args.json_path)) throw new Error(`${tool}: tags is for the doors of a SketchUp model drawn with insert_plan_symbols; draw_plan writes the tags of its own openings (tag)`);
+  const model = sets ? modelDoorTypes(sets) : null, spec = sets ? null : planFor(args, tool);
+  const make = (at) => {
+    const s = doorSchedule({ spec, types: model?.types, scale: sc, materials: args.materials ?? {}, lang, at });
+    return model ? { ...s, assumed: [...model.assumed, ...s.assumed] } : s;
+  };
+  const r0 = engine(tool, () => make([0, 0]));
+  const from = sets ? { from: args.json_path ? 'the SketchUp file' : `the SketchUp model (${sets.map((s) => s.id).join(', ')})` } : { note };
+  if (args.dry_run) return dryRun(r0.assumed, { ...from, types: r0.rows });
+  if (ctx && sets) ctx.args = { ...ctx.args, source: 'model' };
   const { at, info } = await freeSpot(args.at, sc);
-  const res = await drawView(placeAt(r0.entities, at), sc, info, args.language);
-  return text({ types: r0.rows, assumed: assumedOrNone(r0.assumed), count: res.count, bounds: res.bounds });
+  const ents = placeAt(r0.entities, at);
+  let tags;
+  if (args.tags) {
+    const bounds = model.pieces.flatMap((p) => [p.insert.bounds.min, p.insert.bounds.max]), s = sets[0].scale, m = 30 * s;
+    const w = [[0, 1].map((i) => Math.min(...bounds.map((p) => p[i])) - m), [0, 1].map((i) => Math.max(...bounds.map((p) => p[i])) + m)];
+    const soft = (await insertsOf({ window: w })).filter((e) => e.bounds && !(ctx?.old && e.view === ctx.old.id)).map((e) => [...e.bounds.min.slice(0, 2), ...e.bounds.max.slice(0, 2)]);
+    const P = pieceTags(model.pieces, s, { hard: await textsThere(bounds, m), soft, across: true });
+    ents.push(...P.entities);
+    tags = { drawn: P.tags, ...(P.together ? { doors_sharing_a_tag: P.together } : {}), ...(Object.keys(P.left_out).length ? { left_out: P.left_out } : {}) };
+  }
+  const res = await drawView(ents, sc, info, args.language);
+  return text({ ...from, types: r0.rows, tags, assumed: assumedOrNone(r0.assumed), count: res.count, bounds: res.bounds });
 }));
 
 server.registerTool('draw_stair_detail', {
@@ -5132,6 +5345,11 @@ server.registerTool('furniture_schedule', {
   // tags, door marks and other drawing symbols are no furniture; the furniture of draw_furniture_plan is (MCP_NT_)
   live = live.filter((e) => !/^(MCP_(?!NT_)|[_*])/i.test(e.name));
   const passed = {};
+  // the lights of a ceiling plan and the pieces of an elevation stand in the plan already: once is enough
+  const aside = new Set(args.views ? [] : (ctx?.views ?? []).filter((v) => v.tool === 'insert_plan_symbols' && ['ceiling', 'elevation'].includes(v.extra?.kind)).map((v) => v.id));
+  const seenAside = live.filter((e) => aside.has(e.view)).length;
+  if (seenAside) live = live.filter((e) => !aside.has(e.view));
+  const asideNote = seenAside ? `${seenAside} pieces of ceiling plans and elevations are not counted (${[...aside].join(', ')}): name them in views to count them` : null;
   if (!args.layers && !args.block_names && !args.views) {
     live = live.filter((e) => {
       if (furnitureGroup(e.layer) || String(e.view ?? '').startsWith('insert_plan_symbols')) return true;
@@ -5144,13 +5362,14 @@ server.registerTool('furniture_schedule', {
     const ex = args.exclude.map(wild);
     live = live.filter((e) => !ex.some((p) => p.test(e.name) || p.test(descriptions.get(String(e.name).toUpperCase()) ?? '')));
   }
-  if (!live.length) return text({ rows: [], pieces: 0, note: 'no furniture block was found: insert_plan_symbols or draw_furniture_plan draws them; layers or block_names name the blocks of a drawing made by others (list_blocks)' });
+  if (!live.length) return text({ rows: [], pieces: 0, warnings: asideNote ? [asideNote] : undefined, note: 'no furniture block was found: insert_plan_symbols or draw_furniture_plan draws them; layers or block_names name the blocks of a drawing made by others (list_blocks)' });
   const last = (ctx?.views ?? []).filter((v) => v.tool === tool && v.extra?.codes).sort((a, b) => String(b.time).localeCompare(String(a.time)));
   const old = ctx?.old ?? null;
   const names = { ...(old?.args?.names ?? {}), ...(args.names ?? {}) }, codes = { ...(old?.args?.codes ?? {}), ...(args.codes ?? {}) };
   const S = engine(tool, () => furnitureSchedule({ inserts: live, descriptions, names, codes, before: old?.extra?.codes ?? last[0]?.extra?.codes ?? {}, lang }));
   const xrefs = (lib.blocks || []).filter((b) => b.xref);
   if (xrefs.length) S.warnings.push(`${xrefs.length} external references are not counted (${xrefs.slice(0, 5).map((b) => b.name).join(', ')}): open them to count their furniture`);
+  if (asideNote) S.warnings.push(asideNote);
   if (Object.keys(passed).length) S.warnings.push(`not counted, on other layers: ${Object.entries(passed).map(([l, n]) => `${l} (${n})`).join(', ')}: name them in layers together with the furniture layers if they are furniture`);
   const out = { kinds: S.rows.length, pieces: S.total, rows: S.rows.map(({ blocks, layers, named, ...r }) => ({ ...r, blocks: blocks.map((b) => (blocks.length > 1 ? `${b.name} (${b.count})` : b.name)) })), warnings: S.warnings.length ? S.warnings : undefined };
   if (args.compare_with) {
