@@ -173,7 +173,18 @@ async function sendNow(cmd, params = {}, label = cmd) {
   return r;
 }
 
-async function sendDraw(cmd, params = {}, label = cmd) {
+// SwarmRebuild for new objects: what a tool draws appears stroke by stroke in AutoCAD (swarm_live, or the extension setting
+// AUTOCAD_MCP_LIVE). A view drawn again in its place (update) appears at once.
+const live = { enabled: !/^(0|false|no|off)$/i.test(envValue('AUTOCAD_MCP_LIVE') ?? ''), seconds: 0, agents: 0, board: true, sound: false };
+let callLanguage = 'vi'; // of the texts of the call that is running
+function shownLive(cmd, params) {
+  if (!live.enabled || !(cmd === 'draw_plan' || cmd === 'draw_entities') || params.rooms_only || viewStore.getStore()?.old) return params;
+  const { enabled, ...how } = live;
+  return { ...params, live: { ...how, language: callLanguage } };
+}
+
+async function sendDraw(cmd, args = {}, label = cmd) {
+  const params = shownLive(cmd, args);
   if (cmd === 'define_blocks' || !Array.isArray(params.entities)) return send(cmd, params, label);
   const defs = new Map();
   let any = false;
@@ -371,10 +382,14 @@ const server = new McpServer(
       '9. Rooms: give each room a point inside; draw_plan measures its area from the walls (never type areas). quantity_takeoff and check_drawing report QS and QA.',
       '10. Changing a drawing these tools made (also one reopened later): do not draw it again beside the old one. list_views names its views and, with plan: true, returns the plan description the drawing keeps; change that description and call draw_plan with update: true, then call each tool it lists under stale_views again with update: true (and the arguments list_views shows): every view is replaced where it stands, so its sheet keeps showing it; export the sheets again. A drawing these tools did not make has no views: edit it entity by entity (query_entities, transform_entities, set_properties, delete_entities, draw_entities).',
       '11. SwarmRebuild (demo videos): swarm_rebuild replays an existing .dwg into the open drawing (new_drawing first) with up to 30 cursors, ' +
-        'stroke by stroke, in the seconds given; it returns at once and runs in AutoCAD on a timer. Follow it with swarm_status; swarm_stop ' +
+        'each with one job (walls, doors, dimensions...), in the seconds given; it returns at once and runs in AutoCAD on a timer. Follow it with swarm_status; swarm_stop ' +
         'finishes at once. While it runs, tools that change the drawing are refused. For a large model with many sheets pass window ' +
         '(a region of the source) so that the strokes are big enough on screen. It is an animation of a finished drawing: never present it ' +
         'as AI agents designing or drawing it.',
+      '12. What the drawing tools draw also appears stroke by stroke, with the same cursors (swarm_live turns it off or sets its length). The objects are ' +
+        'in the drawing, complete, as soon as the tool returns: go on with the next tool, do not wait and do not draw anything again. screenshot, ' +
+        'export_pdf, create_layout, run_lisp and opening, closing or starting a drawing wait by themselves until everything is shown (up to about a minute). ' +
+        'A view drawn again with update: true appears at once.',
     ].join('\n'),
   },
 );
@@ -662,7 +677,8 @@ server.registerTool = (name, def, handler) => {
   const run = async (args, extra) => {
     // every tool draws in the language of its call (its language argument), else in the language of the session: the
     // view titles of the engines that are not handed a language follow it
-    setDrawingLanguage(args?.language ?? language);
+    callLanguage = args?.language === 'en' || (!args?.language && language === 'en') ? 'en' : 'vi';
+    setDrawingLanguage(callLanguage);
     const go = (a) => dryStore.run(!!a?.dry_run, () => (view || PLAN_TOOLS.has(name) ? viewCall(name, a ?? {}, () => handler(a, extra)) : handler(a, extra)));
     // a view drawn again in place (update) keeps what was confirmed when it was first drawn; an update with no view
     // to replace draws a new one and asks like any first drawing
@@ -6542,31 +6558,56 @@ server.registerTool('draw_mep_notes', {
 
 // ---------------------------------------------------------------- SwarmRebuild
 bridgeTool('swarm_rebuild',
-  'SwarmRebuild show for a demo video: up to 30 coloured cursors replay an existing .dwg into the open drawing stroke by stroke ' +
-  '(grids first, then the main work, then dimensions and text typed letter by letter); each finished object is copied for real ' +
-  'with its layer, block and styles, so the result is the source drawing. The source file is only read. Call new_drawing first ' +
-  '(an empty drawing is required unless allow_existing=true). Returns at once: the run goes on in AutoCAD on a timer for about ' +
-  '`seconds`; follow it with swarm_status, swarm_stop finishes at once. Tools that change the drawing are refused while it runs. ' +
+  'SwarmRebuild show for a demo video: up to 30 coloured cursors replay an existing .dwg into the open drawing stroke by stroke, ' +
+  'each with one job and named after it: grid, structure, walls, doors and windows, stairs, furniture, electrical, plumbing, hatches, ' +
+  'dimensions, notes... (read from the layers and the kind of each object; a large job is shared, "Tường 1", "Tường 2"). A job starts ' +
+  'when what it needs stands (doors wait for walls, dimensions for what they measure); a board at the left lists the cursors, their job ' +
+  'and how far they are. Every object is copied for real with its layer, block and styles, so the result is the model space of the ' +
+  'source drawing (layouts are not copied); views drawn by these tools can be updated afterwards. The source file is only read. Call ' +
+  'new_drawing first (an empty drawing is required unless allow_existing=true: that drawing keeps its own styles and layers). Returns at ' +
+  'once: the run goes on in AutoCAD on a timer for about `seconds` (expected_s); follow it with swarm_status, swarm_stop finishes at ' +
+  'once. Tools that change the drawing are refused while it runs. ' +
   'A model with many sheets far apart looks tiny: pass window (a region of the source model) to rebuild one area. Each copied ' +
   'object is its own Undo step (undo does not remove the whole rebuild): to start over, call new_drawing. It is an ' +
   'animation of a finished drawing, not AI drawing it: describe it so.',
   {
     path: Str.describe('Source drawing (.dwg), absolute path; read only'),
-    seconds: z.number().min(3).max(1800).default(45).describe('Length of the run in seconds (default 45)'),
-    agents: z.number().int().min(1).max(30).default(8).describe('Number of cursors (1-30, default 8)'),
+    seconds: z.number().min(3).max(1800).default(45).describe('Length of the run in seconds (default 45; a small drawing ends sooner)'),
+    agents: z.number().int().min(0).max(30).default(0).describe('Number of cursors (1-30); 0 (default) = one for each job, more on the large jobs. Fewer than the jobs: a cursor does several, one after the other'),
+    board: z.boolean().default(true).describe('Show the list of the cursors with their jobs at the left of the view'),
+    language: opt(Lang).describe('Language of the names on the cursors and the board (default: the language of the session)'),
     window: opt(Window).describe('Only the objects of the source crossing this region [[x1,y1],[x2,y2]] (source coordinates)'),
     sound: z.boolean().default(false).describe('Click and key sounds in AutoCAD'),
     allow_existing: z.boolean().default(false).describe('Rebuild into a drawing that already has objects'),
   },
-  EDIT);
+  EDIT, (args) => ({ ...args, language: args.language ?? language }));
+
+server.registerTool('swarm_live', {
+  description: 'Whether what the drawing tools draw appears stroke by stroke in AutoCAD, by cursors with one job each and a board of who does what, ' +
+    'as in swarm_rebuild (on unless the extension setting turns it off). Call it when the user wants the drawing to appear at once (enabled: false), or ' +
+    'slower, faster, with other cursors, with sound. It lasts until the server restarts. Only the display is played: the objects are in the ' +
+    'drawing, complete, when the drawing tool returns. Without arguments: the settings now.',
+  inputSchema: {
+    enabled: opt(z.boolean()).describe('false: new objects appear at once'),
+    seconds: opt(z.number().min(0).max(600)).describe('Length for what one tool draws; 0 = by the number of objects, 3 to 30 s'),
+    agents: opt(z.number().int().min(0).max(30)).describe('Number of cursors (1-30); 0 = one for each job, more on the large jobs'),
+    board: opt(z.boolean()).describe('Show the list of the cursors with their jobs at the left of the view'),
+    sound: opt(z.boolean()).describe('Click and key sounds in AutoCAD'),
+  },
+  annotations: EDIT_IDEMPOTENT,
+}, async (args) => {
+  for (const k of ['enabled', 'seconds', 'agents', 'board', 'sound']) if (args[k] !== undefined && args[k] !== null) live[k] = args[k];
+  return text({ ...live, seconds: live.seconds || 'by the number of objects', agents: live.agents || 'one for each job' });
+});
 
 bridgeTool('swarm_status',
-  'Progress of the SwarmRebuild run: phase (grids, main, annotation), objects drawn / total, elapsed and target seconds. After the ' +
-  'run: how it ended (finished, stopped, error, drawing closed) and how many objects were animated or added at once.',
+  'Progress of the SwarmRebuild run, or of the show of new objects (shows says which): objects drawn / total, elapsed and expected seconds, and each cursor with its job, percent and ' +
+  'state (drawing, waits for another job, done). After the run: how it ended (finished, stopped, error, drawing closed), how many ' +
+  'objects were animated or added at once, and a warning when something could not be kept as in the source.',
   {}, READ);
 
 bridgeTool('swarm_stop',
-  'Stop the SwarmRebuild run now: the objects not drawn yet are added at once, so the drawing is complete. Returns the final status.',
+  'Stop the SwarmRebuild run, or the show of new objects, now: everything not drawn yet appears at once, so the drawing is complete. Returns the final status.',
   {}, EDIT);
 
 // ---------------------------------------------------------------- install the bridge into AutoCAD

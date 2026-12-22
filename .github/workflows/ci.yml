@@ -48,3 +48,4 @@ jobs:
           "ACAD_DIR=$dir" >> $env:GITHUB_ENV
       - run: npm run build
       - run: node scripts/unit-test.mjs
+      - run: npm run test:swarm

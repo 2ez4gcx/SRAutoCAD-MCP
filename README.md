@@ -16,14 +16,23 @@ Current version: **1.10.0**, based on AutoCAD MCP 1.10.0 (original: [2ez4gcx/aut
 
 Step-by-step guide (install, SwarmRebuild, video tips, troubleshooting, build and release), in Vietnamese: [docs/HUONG-DAN.md](docs/HUONG-DAN.md).
 
-SRAutoCAD MCP is AutoCAD MCP 1.10.0 with **SwarmRebuild** built into its bridge: up to 30 coloured cursors replay an existing drawing into the open one, stroke by stroke, timed to the seconds you give, for a demo video.
+SRAutoCAD MCP is AutoCAD MCP 1.10.0 with **SwarmRebuild** built into its bridge: up to 30 coloured cursors replay an existing drawing into the open one, stroke by stroke, each with one job, timed to the seconds you give, for a demo video. New drawings made by the tools appear the same way.
 
-- `swarm_rebuild` (`path`, `seconds`, `agents`, `window`, `sound`, `allow_existing`): grids first, then the main work, then dimensions and text typed letter by letter. Blocks, dimensions, tables, multileaders and MText are drawn stroke by stroke; hatches are outlined, then filled. Each finished object is copied for real with its layer, block and styles, so the result is the source drawing; the source file is only read. `window` rebuilds one region of a large model (a model with many sheets far apart looks tiny otherwise).
-- `swarm_status` shows the progress, `swarm_stop` finishes at once (the rest of the drawing is added). While a run goes on, the tools that change the drawing are refused.
+![SwarmRebuild replaying a finished sample drawing (a house plan and its elevation) in 14 seconds: each cursor has one job, the board lists them](docs/images/swarm-rebuild.gif)
+
+A new drawing, two floors and two elevations drawn by `draw_plan` and `draw_elevation`:
+
+![A new drawing appears stroke by stroke: the plans of two floors, then the view moves to the elevations](docs/images/new-drawing.gif)
+
+- **One cursor, one job**, named after it: grid, structure, walls, doors and windows, stairs, furniture, ceiling, electrical, plumbing, HVAC, fire protection, hatches, symbols, dimensions, notes, title block... The jobs are read from the layers (names of AutoCAD MCP and common Vietnamese and English ones), else from the kind of each object. A large job is shared ("Walls 1", "Walls 2"), each cursor on its own part of the drawing.
+- **They work as a team**: a job starts when what it needs stands (doors wait for the walls, dimensions for what they measure), so several jobs go on at once. A board at the left of the view lists the cursors, their job, what they wait for and how far they are.
+- `swarm_rebuild` (`path`, `seconds`, `agents`, `window`, `sound`, `board`, `language`, `allow_existing`): `agents` 0 (default) = as many as the drawing keeps busy. Text is typed letter by letter. Blocks, dimensions, tables, multileaders and MText are drawn stroke by stroke; hatches are outlined, then filled. Every object is copied for real with its layer, block and styles, at the end once more as a whole, so the result is the model space of the source drawing: hatches and dimensions stay tied to their lines, groups, draw order, drawing properties and the views of these tools are kept (they can be updated afterwards). Layouts are not copied; the source file is only read. An open drawing that is not empty (`allow_existing`) keeps its own styles, layers and settings, and the result lists what differs. `window` rebuilds one region of a large model (a model with many sheets far apart looks tiny otherwise).
+- `swarm_status` shows the progress of each cursor, `swarm_stop` finishes at once (the rest of the drawing is added). While a run goes on, the tools that change the drawing are refused.
+- **New drawings appear the same way**: what the drawing tools draw (a plan, an elevation, a furniture plan...) is shown stroke by stroke by the same cursors, view after view, 3 to 30 seconds each by the number of objects, the views of a set shorter. Only the display is played: the objects are in the drawing, complete, when the tool returns, in one Undo step, so saving, quantities and the next tools do not wait. Screenshots, PDF export, layouts and changing to another drawing wait until all is shown (never past the time limit of the command: then the rest appears at once). A view drawn again with `update: true` appears at once, and so does anything drawn while a layout or a 3D view is on the screen. `swarm_live` turns it off or on in a chat and sets the seconds, the cursors, the board and the sound; `swarm_stop` shows the rest at once.
 - Typed in AutoCAD: `SRSWARM` (asks for the file, the seconds, the number of cursors and the sound) and `SRSWARMSTOP`.
 - Each copied object is its own Undo step, so Undo does not remove the whole rebuild: to start over, use a new drawing (or close it without saving).
-- Only the tools of SRAutoCAD MCP wait for a run. Edits made meanwhile through AutoCAD MCP (the original extension) or by hand in AutoCAD are not blocked: they are kept and the run goes on.
-- It is an animation of a finished drawing, not AI drawing it.
+- Only the tools of SRAutoCAD MCP wait for a run. Edits made meanwhile through AutoCAD MCP (the original extension) or by hand in AutoCAD are not blocked: they are kept and the run goes on (the status then warns that hatches and dimensions may have lost their links).
+- It is an animation, not AI agents at work: a rebuild replays a finished drawing (the board says so), and a new drawing is made by the drawing tool Claude calls, before the cursors show it.
 
 It installs beside AutoCAD MCP without clashing:
 
@@ -321,7 +330,7 @@ The server is a standard MCP server over stdio. Extract the `.mcpb` (it is a zip
 claude mcp add srautocad --scope user -e AUTOCAD_MCP_TIMEOUT=120 -- node C:/Tools/srautocad-mcp/server/index.mjs
 ```
 
-Environment variables: `AUTOCAD_MCP_PORT` (default 9878), `AUTOCAD_MCP_TIMEOUT` (seconds, default 120), `AUTOCAD_MCP_CONFIRM` (`0` / `false`: draw without stopping to confirm assumptions; in Claude Desktop the extension setting *Confirm assumptions before drawing*).
+Environment variables: `AUTOCAD_MCP_PORT` (default 9878), `AUTOCAD_MCP_TIMEOUT` (seconds, default 120), `AUTOCAD_MCP_CONFIRM` (`0` / `false`: draw without stopping to confirm assumptions; in Claude Desktop the extension setting *Confirm assumptions before drawing*), `AUTOCAD_MCP_LIVE` (`0` / `false`: new drawings appear at once; in Claude Desktop the extension setting *Show new drawings stroke by stroke*).
 
 ## Troubleshooting
 
@@ -342,7 +351,7 @@ The bridge listens on 127.0.0.1 only, without authentication, like other local M
 cd mcpb
 npm ci
 npm run build    :: compiles the bridge, bundles the server, packs dist/srautocad-mcp-<version>.mcpb
-npm test         :: plan engine unit tests + server smoke test
+npm test         :: plan engine unit tests + server smoke test + the crew of SwarmRebuild
 ```
 
 `ACAD_DIR` points the build to another AutoCAD 2021-2024 folder, `CSC` to another C# compiler.

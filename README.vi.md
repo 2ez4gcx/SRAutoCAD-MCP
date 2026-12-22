@@ -20,14 +20,23 @@ Phiên bản: **1.10.0**, dựa trên AutoCAD MCP 1.10.0 (bản gốc: [2ez4gcx/
 
 **Hướng dẫn chi tiết từng bước** (cài đặt, SwarmRebuild, mẹo quay video, xử lý sự cố, build và phát hành): [docs/HUONG-DAN.md](docs/HUONG-DAN.md).
 
-SRAutoCAD MCP là AutoCAD MCP 1.10.0 có thêm **SwarmRebuild** ngay trong bridge: tối đa 30 con trỏ màu dựng lại một bản vẽ có sẵn vào bản vẽ đang mở, từng nét một, theo đúng số giây bạn đặt, để quay video giới thiệu.
+SRAutoCAD MCP là AutoCAD MCP 1.10.0 có thêm **SwarmRebuild** ngay trong bridge: tối đa 30 con trỏ màu dựng lại một bản vẽ có sẵn vào bản vẽ đang mở, từng nét một, mỗi con trỏ một việc, theo đúng số giây bạn đặt, để quay video giới thiệu. Bản vẽ mới do các tool vẽ ra cũng hiện từng nét như vậy.
 
-- `swarm_rebuild` (`path`, `seconds`, `agents`, `window`, `sound`, `allow_existing`): trục trước, rồi phần chính, cuối cùng là kích thước và chữ gõ từng ký tự. Block, kích thước, bảng, multileader và MText được vẽ từng nét; hatch được đi viền rồi mới tô. Mỗi đối tượng vẽ xong được chép thật sang kèm layer, block và style, nên kết quả chính là bản vẽ nguồn; file nguồn chỉ được đọc. `window` dựng một vùng của model lớn (model có nhiều tờ rải xa nhau sẽ trông rất nhỏ).
-- `swarm_status` xem tiến độ, `swarm_stop` kết thúc ngay (phần còn lại được thêm đủ). Trong lúc đang dựng, các tool sửa bản vẽ bị từ chối.
+![SwarmRebuild dựng lại một bản vẽ mẫu có sẵn (mặt bằng và mặt đứng nhà) trong 14 giây: mỗi con trỏ một việc, bảng bên trái liệt kê tiến độ](docs/images/swarm-rebuild.vi.gif)
+
+Bản vẽ mới, hai mặt bằng và hai mặt đứng do `draw_plan` và `draw_elevation` vẽ:
+
+![Bản vẽ mới hiện từng nét: mặt bằng hai tầng, rồi khung nhìn chuyển sang mặt đứng](docs/images/new-drawing.vi.gif)
+
+- **Mỗi con trỏ một việc**, mang tên việc đó: lưới trục, kết cấu, tường, cửa và kính, cầu thang, nội thất, trần, điện, cấp thoát nước, điều hòa, PCCC, vật liệu, ký hiệu, kích thước, ghi chú, khung tên... Việc được đọc từ tên layer (layer của AutoCAD MCP và các tên tiếng Việt, tiếng Anh thường gặp), nếu layer không nói gì thì theo loại đối tượng. Việc lớn được chia ("Tường 1", "Tường 2"), mỗi con trỏ một phần bản vẽ.
+- **Làm như một đội**: việc nào cũng đợi đủ thứ nó cần mới bắt đầu (cửa đợi tường, kích thước đợi phần được đo), nên nhiều việc chạy cùng lúc. Bảng bên trái khung nhìn liệt kê từng con trỏ, việc, đang chờ gì và xong bao nhiêu.
+- `swarm_rebuild` (`path`, `seconds`, `agents`, `window`, `sound`, `board`, `language`, `allow_existing`): `agents` 0 (mặc định) = vừa đủ số con trỏ có việc làm. Chữ được gõ từng ký tự. Block, kích thước, bảng, multileader và MText được vẽ từng nét; hatch được đi viền rồi mới tô. Mỗi đối tượng được chép thật sang kèm layer, block và style, cuối lượt được chép lại một lần cả bộ, nên kết quả chính là model của bản vẽ nguồn: hatch và kích thước vẫn gắn với nét của nó, giữ nguyên nhóm, thứ tự trên dưới, thuộc tính bản vẽ và các view do bộ tool này vẽ (sau đó vẫn cập nhật được). Không chép layout; file nguồn chỉ được đọc. Bản vẽ đang mở đã có đối tượng (`allow_existing`) thì giữ nguyên style, layer và thiết lập của nó, kết quả liệt kê chỗ khác nhau. `window` dựng một vùng của model lớn (model có nhiều tờ rải xa nhau sẽ trông rất nhỏ).
+- `swarm_status` xem tiến độ của từng con trỏ, `swarm_stop` kết thúc ngay (phần còn lại được thêm đủ). Trong lúc đang dựng, các tool sửa bản vẽ bị từ chối.
+- **Bản vẽ mới cũng hiện như vậy**: thứ các tool vẽ tạo ra (mặt bằng, mặt đứng, mặt bằng nội thất...) được chính các con trỏ này vẽ hiện từng nét, hết hình này sang hình kia, mỗi hình 3 đến 30 giây tùy số đối tượng, vẽ cả bộ thì mỗi hình ngắn lại. Chỉ phần hiển thị là trình diễn: đối tượng đã nằm đủ trong bản vẽ ngay khi tool chạy xong, trong một bước Undo, nên lưu file, bóc khối lượng và các tool sau không phải đợi. Chụp ảnh, xuất PDF, tạo layout và chuyển sang bản vẽ khác thì đợi hiện đủ (không quá thời hạn của lệnh: khi đó phần còn lại hiện ngay). View vẽ lại bằng `update: true` hiện ngay, và khi màn hình đang ở layout hoặc khung nhìn 3D cũng vậy. `swarm_live` bật tắt ngay trong cuộc trò chuyện và đặt số giây, số con trỏ, bảng, âm thanh; `swarm_stop` cho hiện ngay phần còn lại.
 - Gõ trong AutoCAD: `SRSWARM` (hỏi file, số giây, số con trỏ và âm thanh) và `SRSWARMSTOP`.
 - Mỗi đối tượng chép sang là một bước Undo riêng, nên Undo không gỡ được cả lượt dựng: muốn làm lại thì dùng bản vẽ mới (hoặc đóng bản vẽ không lưu).
-- Chỉ các tool của SRAutoCAD MCP chờ lượt dựng xong. Sửa trong lúc đó bằng AutoCAD MCP (bản gốc) hoặc sửa tay trong AutoCAD thì không bị chặn: thay đổi được giữ lại và lượt dựng vẫn chạy tiếp.
-- Đây là hoạt hình dựng lại một bản vẽ đã có, không phải AI đang vẽ.
+- Chỉ các tool của SRAutoCAD MCP chờ lượt dựng xong. Sửa trong lúc đó bằng AutoCAD MCP (bản gốc) hoặc sửa tay trong AutoCAD thì không bị chặn: thay đổi được giữ lại và lượt dựng vẫn chạy tiếp (kết quả sẽ cảnh báo rằng hatch và kích thước có thể mất liên kết).
+- Đây là hoạt hình, không phải nhiều AI agent đang làm việc: lượt dựng lại diễn lại một bản vẽ đã có (bảng ghi rõ), còn bản vẽ mới do tool vẽ mà Claude gọi tạo ra xong rồi con trỏ mới vẽ hiện.
 
 Cài song song với AutoCAD MCP mà không đụng nhau:
 
@@ -379,7 +388,7 @@ Bridge chỉ nghe trên 127.0.0.1, không có xác thực (giống các bridge M
 cd mcpb
 npm ci
 npm run build    :: biên dịch bridge, đóng gói server, tạo dist/srautocad-mcp-<version>.mcpb
-npm test         :: test bộ máy vẽ mặt bằng + smoke test server
+npm test         :: test bộ máy vẽ mặt bằng + smoke test server + phần chia việc của SwarmRebuild
 ```
 
 ## Giấy phép

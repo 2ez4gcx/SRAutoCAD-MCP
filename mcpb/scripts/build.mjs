@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import { zipSync } from 'fflate';
+import { findCsc, FRAMEWORK as fw } from './csc.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = path.join(ROOT, '..');
@@ -34,22 +35,6 @@ if (manifest.version !== version || bridgeVersion !== version) {
 const SKIP_BRIDGE = process.env.SKIP_BRIDGE === '1';
 
 // ---- compile the bridge
-function findCsc() {
-  if (process.env.CSC && fs.existsSync(process.env.CSC)) return process.env.CSC;
-  for (const base of ['C:/Program Files/Microsoft Visual Studio', 'C:/Program Files (x86)/Microsoft Visual Studio']) {
-    if (!fs.existsSync(base)) continue;
-    for (const ver of fs.readdirSync(base).sort().reverse()) {
-      const vdir = path.join(base, ver);
-      if (!fs.statSync(vdir).isDirectory()) continue;
-      for (const ed of fs.readdirSync(vdir)) {
-        const csc = path.join(vdir, ed, 'MSBuild', 'Current', 'Bin', 'Roslyn', 'csc.exe');
-        if (fs.existsSync(csc)) return csc;
-      }
-    }
-  }
-  throw new Error('Roslyn csc.exe not found: install Visual Studio Build Tools (C# compiler) or set CSC.');
-}
-
 function findAcad() {
   const dirs = [process.env.ACAD_DIR, ...[2024, 2023, 2022, 2021].map((y) => `C:/Program Files/Autodesk/AutoCAD ${y}`)];
   for (const d of dirs) if (d && fs.existsSync(path.join(d, 'accoremgd.dll'))) return d;
@@ -61,7 +46,6 @@ if (!SKIP_BRIDGE) {
 fs.rmSync(path.join(BRIDGE, 'dist'), { recursive: true, force: true });
 fs.mkdirSync(path.join(BUNDLE, 'Contents', 'Win64'), { recursive: true });
 const dllPath = path.join(BRIDGE, 'dist', `SRAcadMcpBridge-${version}.dll`);
-const fw = path.join(process.env.WINDIR || 'C:/Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319');
 const acad = findAcad();
 const sources = fs.readdirSync(path.join(BRIDGE, 'src')).filter((f) => f.endsWith('.cs')).sort().map((f) => path.join(BRIDGE, 'src', f));
 execFileSync(findCsc(), [

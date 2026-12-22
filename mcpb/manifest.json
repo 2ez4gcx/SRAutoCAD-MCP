@@ -4,8 +4,8 @@
   "name": "srautocad-mcp",
   "display_name": "SRAutoCAD MCP",
   "version": "1.10.0",
-  "description": "AutoCAD MCP with SwarmRebuild: everything AutoCAD MCP does (AI drafting, checks and quantities of construction sets in AutoCAD 2021-2024), plus a SwarmRebuild show that replays an existing drawing with up to 30 cursors for demo videos.",
-  "long_description": "SRAutoCAD MCP is AutoCAD MCP 1.10.0 with **SwarmRebuild** built into its bridge. It installs beside AutoCAD MCP without clashing: its own add-in (**SRAutoCAD MCP Bridge**, socket 127.0.0.1:9878), its own AutoCAD commands (SRMCPSTATUS, SRSWARM...) and its own settings.\n\n- **SwarmRebuild** (`swarm_rebuild`, `swarm_status`, `swarm_stop`): up to 30 coloured cursors replay an existing DWG into the open drawing stroke by stroke (grids first, then the main work, then dimensions and text typed letter by letter), timed to the seconds you give, for a demo video. It is an animation of a finished drawing, not AI drawing it; the source file is only read. Typed in AutoCAD: SRSWARM / SRSWARMSTOP.\n- No Python or Node.js install needed: runs on the Node.js built into Claude Desktop.\n- First time: ask Claude to run the `install_autocad_bridge` tool, then restart AutoCAD (choose *Always load* if it asks about the unsigned add-in).\n- `draw_plan` draws a complete plan in one step: walls with clean junctions and material hatch, doors and windows cut into the walls, columns, grids with bubbles, stairs, rooms whose areas are measured from the walls, and exterior dimension chains, all on a professional layer standard (A-WALL, A-DOOR, S-GRID, A-ANNO-DIMS...).\n- Reference images: `view_image` (zoom and pixel grid), `attach_image` (calibrated underlay), `screenshot` to compare.\n- Construction sets from the same plan, each its own file: architecture, structure (with a preliminary TCVN calculation), interior, electrical (lighting and power plans, circuits, single-line and riser diagrams, load calculation) plumbing (supply and drainage plans, riser diagrams, septic tank, calculation), air conditioning and ventilation (loads, units, ducts) and fire protection layouts, with quantities and live Excel workbooks.\n- Quantities by layer/block (`quantity_takeoff`, CSV), drawing QA (`check_drawing`), sheets with title block (`create_layout`) and PDF export.\n- Every drawing edit is one Undo step.\n- Requires full AutoCAD 2021-2024 on Windows (not AutoCAD LT).\n- Sets in Vietnamese (TCVN conventions) or English (`language: \"en\"`).\n- Drawings made by AutoCAD MCP and by SRAutoCAD MCP can be edited by either: they keep the same view records in the drawing.",
+  "description": "AutoCAD MCP with SwarmRebuild: everything AutoCAD MCP does (AI drafting, checks and quantities of construction sets in AutoCAD 2021-2024), plus SwarmRebuild: up to 30 cursors show new drawings, or replay an existing one, stroke by stroke for demo videos.",
+  "long_description": "SRAutoCAD MCP is AutoCAD MCP 1.10.0 with **SwarmRebuild** built into its bridge. It installs beside AutoCAD MCP without clashing: its own add-in (**SRAutoCAD MCP Bridge**, socket 127.0.0.1:9878), its own AutoCAD commands (SRMCPSTATUS, SRSWARM...) and its own settings.\n\n- **SwarmRebuild** (`swarm_rebuild`, `swarm_status`, `swarm_stop`): up to 30 coloured cursors replay an existing DWG into the open drawing stroke by stroke, each with one job (grid, walls, doors, furniture, electrical, dimensions, notes...) that starts when what it needs stands, with a board of who does what, timed to the seconds you give, for a demo video. It is an animation of a finished drawing, not AI drawing it; the source file is only read. Typed in AutoCAD: SRSWARM / SRSWARMSTOP.\n- **New drawings appear the same way**: what the drawing tools draw is shown stroke by stroke by the same cursors, view after view. The objects are complete in the drawing at once, only their display is played. `swarm_live` or the setting *Show new drawings stroke by stroke* turns it off.\n- No Python or Node.js install needed: runs on the Node.js built into Claude Desktop.\n- First time: ask Claude to run the `install_autocad_bridge` tool, then restart AutoCAD (choose *Always load* if it asks about the unsigned add-in).\n- `draw_plan` draws a complete plan in one step: walls with clean junctions and material hatch, doors and windows cut into the walls, columns, grids with bubbles, stairs, rooms whose areas are measured from the walls, and exterior dimension chains, all on a professional layer standard (A-WALL, A-DOOR, S-GRID, A-ANNO-DIMS...).\n- Reference images: `view_image` (zoom and pixel grid), `attach_image` (calibrated underlay), `screenshot` to compare.\n- Construction sets from the same plan, each its own file: architecture, structure (with a preliminary TCVN calculation), interior, electrical (lighting and power plans, circuits, single-line and riser diagrams, load calculation) plumbing (supply and drainage plans, riser diagrams, septic tank, calculation), air conditioning and ventilation (loads, units, ducts) and fire protection layouts, with quantities and live Excel workbooks.\n- Quantities by layer/block (`quantity_takeoff`, CSV), drawing QA (`check_drawing`), sheets with title block (`create_layout`) and PDF export.\n- Every drawing edit is one Undo step.\n- Requires full AutoCAD 2021-2024 on Windows (not AutoCAD LT).\n- Sets in Vietnamese (TCVN conventions) or English (`language: \"en\"`).\n- Drawings made by AutoCAD MCP and by SRAutoCAD MCP can be edited by either: they keep the same view records in the drawing.",
   "author": {
     "name": "Khuong Doan"
   },
@@ -28,7 +28,8 @@
         "AUTOCAD_MCP_PORT": "${user_config.port}",
         "AUTOCAD_MCP_TIMEOUT": "${user_config.timeout}",
         "AUTOCAD_MCP_CONFIRM": "${user_config.confirm_assumptions}",
-        "AUTOCAD_MCP_RULES": "${user_config.rules}"
+        "AUTOCAD_MCP_RULES": "${user_config.rules}",
+        "AUTOCAD_MCP_LIVE": "${user_config.live_drawing}"
       }
     }
   },
@@ -411,11 +412,15 @@
     },
     {
       "name": "swarm_rebuild",
-      "description": "SwarmRebuild: replay an existing DWG into the open drawing with up to 30 cursors, for a demo video"
+      "description": "SwarmRebuild: replay an existing DWG into the open drawing with up to 30 cursors, each with one job, for a demo video"
+    },
+    {
+      "name": "swarm_live",
+      "description": "New drawings appear stroke by stroke too: turn it on or off, set its length, the cursors and the sound"
     },
     {
       "name": "swarm_status",
-      "description": "Progress of the SwarmRebuild run"
+      "description": "Progress of the SwarmRebuild run, cursor by cursor"
     },
     {
       "name": "swarm_stop",
@@ -471,6 +476,13 @@
       "type": "boolean",
       "title": "Confirm assumptions before drawing",
       "description": "When a drawing request leaves values out (wall thickness, heights, roof, finishes...), list the values that would be assumed and wait for confirmation before drawing (default on).",
+      "default": true,
+      "required": false
+    },
+    "live_drawing": {
+      "type": "boolean",
+      "title": "Show new drawings stroke by stroke",
+      "description": "What the drawing tools draw appears stroke by stroke, by cursors with one job each (default on). Off: it appears at once. In a chat, ask Claude to turn it on or off (swarm_live).",
       "default": true,
       "required": false
     },

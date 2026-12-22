@@ -1,6 +1,6 @@
 // SwarmRebuild - the show: a WinForms timer on AutoCAD's main thread moves the cursors a little at each tick and gives
 // control back to AutoCAD, so the screen is redrawn between ticks (a loop inside one command would not redraw).
-// A finished object is copied for real from the source database into the open drawing.
+// Where the objects come from, and what makes a finished one appear, is up to the Stage (SwarmStage.cs, SwarmLive.cs).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -11,8 +11,10 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
+using Autodesk.AutoCAD.Runtime;
 using AcApp = Autodesk.AutoCAD.ApplicationServices.Application;
 using Document = Autodesk.AutoCAD.ApplicationServices.Document;
+using DocumentLock = Autodesk.AutoCAD.ApplicationServices.DocumentLock;
 using DocumentCollectionEventArgs = Autodesk.AutoCAD.ApplicationServices.DocumentCollectionEventArgs;
 using TransientManager = Autodesk.AutoCAD.GraphicsInterface.TransientManager;
 using Timer = System.Windows.Forms.Timer;
@@ -27,68 +29,85 @@ namespace AcadMcp.SwarmRebuild
         public static Dictionary<string, object> LastResult { get; private set; }
 
         // Cursor size = this share of the view height (kept the same on screen when the user zooms)
-        public const double CursorScale = 0.012;
+        public const double CursorScale = 0.022;
 
-        static readonly int[] Palette = { 1, 3, 5, 30, 6, 4, 2, 140, 210, 40, 92, 150 };
+        const double LongestTick = 1.0;    // seconds; a longer gap is a pause (a dialog, a busy AutoCAD)
+        const double SmallStep = 0.03;     // seconds
+        const double StaysAfter = 1.2;     // seconds the finished board stays
+        const double ShortStay = 0.3;      // when more is waiting to be shown
 
         readonly Document _doc;
-        readonly Database _src;
+        readonly Stage _stage;
         readonly Plan _plan;
-        readonly ObjectId _destMs;
+        readonly SwarmOptions _opt;
         readonly List<Agent> _agents = new List<Agent>();
+        readonly Board _board;
         readonly Sound _sound;
         readonly Timer _timer = new Timer();
         readonly Stopwatch _clock = new Stopwatch();
         readonly IntegerCollection _vps = new IntegerCollection();
-        readonly string _source;
-        readonly double _seconds;
-        double _last, _cursorSize;
-        int _phase, _drawn;
-        bool _busy, _stopped;
+        double _last, _show, _after, _paused, _cursorSize;   // _show: seconds of the run without the pauses
+        int _drawn;
+        bool _busy, _stopped, _stopWanted;
 
-        public Player(Document doc, Database src, Plan plan, Point3d[] starts, double cursorSize, bool sound,
-                      string source, double seconds)
+        /// <summary>The stage takes part from here on: the player disposes of it at the end.</summary>
+        public Stage Stage { get { return _stage; } }
+
+        public Player(Document doc, Stage stage, Plan plan, Point3d[] starts, double cursorSize, SwarmOptions opt)
         {
             _doc = doc;
-            _src = src;
+            _stage = stage;
             _plan = plan;
-            _destMs = SymbolUtilityServices.GetBlockModelSpaceId(doc.Database);
-            _sound = new Sound(sound);
+            _opt = opt;
+            _sound = new Sound(opt.Sound);
             _cursorSize = cursorSize;
-            _source = source;
-            _seconds = seconds;
 
-            var styles = new StyleMap(doc.Database);
             TransientManager tm = TransientManager.CurrentTransientManager;
-            for (int a = 0; a < plan.AgentCount; a++)
+            try
             {
-                _agents.Add(new Agent(plan.Queues[a], Palette[a % Palette.Length], starts[a],
-                                      cursorSize, plan.Unit, doc.Database.Textstyle, styles, tm, _vps));
+                var styles = new StyleMap(doc.Database);
+                var progress = new Progress(plan.Works);
+                for (int a = 0; a < plan.Crew.Count; a++)
+                    _agents.Add(new Agent(plan.Crew[a], plan, progress, starts[a], opt.Board, cursorSize, opt.English, doc.Database.Textstyle, styles, tm, _vps));
+                if (opt.Board) _board = new Board(stage.Title(opt.English), stage.Name, opt.English, doc.Database.Textstyle, tm, _vps);
+            }
+            catch
+            {
+                Clear();
+                _timer.Dispose();
+                _sound.Dispose();
+                throw;
             }
             Current = this;
         }
 
-        public Document Doc { get { return _doc; } }
-
         public Dictionary<string, object> Progress()
         {
-            return new Dictionary<string, object>
+            var r = new Dictionary<string, object>
             {
                 { "running", true },
-                { "source", _source },
-                { "drawing", _doc.Name },
-                { "phase", _phase < Plan.PhaseCount ? new[] { "grids", "main", "annotation" }[_phase] : "finishing" },
+                { "shows", _stage.What },
+                { "drawing", SafeName() },
                 { "objects_drawn", _drawn },
-                { "objects_total", _plan.Total },
-                { "elapsed_s", Math.Round(_clock.Elapsed.TotalSeconds, 1) },
-                { "target_s", _seconds },
-                { "agents", _plan.AgentCount },
+                { "objects_total", _plan.Items.Count },
+                { "elapsed_s", Math.Round(_show, 1) },
+                { "expected_s", Math.Round(_plan.Expected, 1) },
+                { "crew", _agents.Select(a => (object)new Dictionary<string, object>
+                    {
+                        { "job", a.Name },
+                        { "percent", (int)(a.Share * 100) },
+                        { "state", a.Finished ? "done" : a.WaitsFor != null ? "waits for " + a.WaitsFor : "drawing" },
+                    }).ToList()
+                },
             };
+            if (_opt.Path != null) r["source"] = _opt.Path;
+            return r;
         }
 
         public void Start()
         {
             AcApp.DocumentManager.DocumentToBeDestroyed += OnDocumentToBeDestroyed;
+            _stage.Watch();
             _timer.Interval = 30;   // ~30 frames per second
             _timer.Tick += OnTick;
             _clock.Start();
@@ -98,103 +117,116 @@ namespace AcadMcp.SwarmRebuild
         void OnTick(object sender, EventArgs e)
         {
             if (_busy || _stopped) return;
-            if (AcApp.DocumentManager.MdiActiveDocument != _doc)
-            {
-                _last = _clock.Elapsed.TotalSeconds;   // paused while another drawing is active
-                return;
-            }
-
             _busy = true;
+            string error = null;
+            bool finished = false;
             try
             {
-                double now = _clock.Elapsed.TotalSeconds;
-                double dt = Math.Min(now - _last, 0.1);
+                double now = _clock.Elapsed.TotalSeconds, dt = now - _last;
                 _last = now;
-
-                var finished = new List<Item>();
-                bool phaseDone = true;
-                foreach (Agent a in _agents)
+                // paused while another drawing is active or AutoCAD keeps this one locked
+                DocumentLock hold = AcApp.DocumentManager.MdiActiveDocument == _doc ? TryLock() : null;
+                if (hold == null) { _paused += dt; return; }
+                using (hold)
                 {
-                    a.Advance(dt, _phase, finished, _src, _sound);
-                    if (!a.IsIdle(_phase)) phaseDone = false;
-                }
-
-                using (_doc.LockDocument())
-                {
-                    if (finished.Count > 0)
-                    {
-                        CloneItems(finished);
-                        _drawn += finished.Count;
-                    }
-                    FollowZoom();
-                    foreach (Agent a in _agents) a.Render();
-                    Gfx.Flush(_doc);
-                }
-
-                if (phaseDone)
-                {
-                    _phase++;
-                    if (_phase >= Plan.PhaseCount) Stop(false);
+                    if (dt > LongestTick) { _paused += dt - LongestTick; dt = LongestTick; }
+                    finished = Step(dt);
                 }
             }
             catch (System.Exception ex)
             {
-                TryWrite("\nSwarmRebuild: " + ex.Message);
-                Stop(true, ex.Message);
+                error = ex.Message;
             }
             finally
             {
                 _busy = false;
             }
+            if (error != null) Stop(true, error);
+            else if (_stopWanted) Stop(true);
+            else if (finished) Stop(!_agents.All(a => a.Finished));
         }
 
-        /// <summary>Stops the run. The objects not drawn yet are copied at once, so the drawing is complete.</summary>
-        public int Stop(bool cancelled, string error = null)
+        // Null when the drawing cannot be locked now: the run goes on afterwards
+        DocumentLock TryLock()
         {
-            if (_stopped) return 0;
+            try { return _doc.LockDocument(); }
+            catch (Autodesk.AutoCAD.Runtime.Exception) { return null; }
+        }
+
+        // One frame; true when all is drawn
+        bool Step(double dt)
+        {
+            var finished = new List<Item>();
+            // in small steps, all cursors together: after a long frame (a busy computer) no job starts before its turn
+            for (double left = dt; left > 1e-9; left -= SmallStep)
+                foreach (Agent a in _agents) a.Advance(Math.Min(left, SmallStep), finished, _stage.Source, _sound);
+            bool done = _agents.All(a => a.Finished);
+            if (done) _after += dt; else _show += dt;
+
+            if (finished.Count > 0 || _stage.Unsettled)
+            {
+                _stage.Show(finished.Select(i => i.Id));
+                _drawn += finished.Count;
+            }
+            FollowView();
+            foreach (Agent a in _agents) a.Render();
+            Gfx.Flush(_doc);
+            return _stage.Over || (done && _after >= (_stage.NextWaits ? ShortStay : StaysAfter));
+        }
+
+        /// <summary>Ends the run. What is not drawn yet is copied at once, so the drawing is complete.</summary>
+        public void Stop(bool cancelled, string error = null)
+        {
+            if (_stopped) return;
+            if (_busy) { _stopWanted = true; return; }   // asked for in the middle of a frame: right after it
             _stopped = true;
             Shutdown();
-            int added = 0;
+            Gfx.InFront(_doc, () => Finish(cancelled, error));
+        }
+
+        void Finish(bool cancelled, string error)
+        {
+            int added = _plan.Items.Count - _drawn;
+            string warning = null;
             try
             {
                 using (_doc.LockDocument())
                 {
-                    var left = new List<Item>();
-                    foreach (Agent a in _agents) a.CollectUnfinished(left);
-                    foreach (Agent a in _agents) a.Dispose();
-                    CloneItems(left);
-                    CloneIds(_plan.Rest, null);
-                    added = left.Count;
-                    _doc.Editor.Regen();
+                    Clear();
+                    warning = _stage.Complete();
+                    if (_stage.Regen) try { _doc.Editor.Regen(); } catch { }   // another drawing is in front: AutoCAD redraws it later
+                    Gfx.Flush(_doc);
                 }
-                TryWrite(cancelled ? "\nSwarmRebuild: đã dừng, phần còn lại đã được thêm đủ vào bản vẽ."
-                                   : "\nSwarmRebuild: dựng xong.");
+                Say(_stage.Ended(_opt.English, cancelled));
             }
             catch (System.Exception ex)
             {
+                Bridge.Log("SwarmRebuild, end of the run: " + ex);
                 error = error ?? ex.Message;
-                TryWrite("\nSwarmRebuild: lỗi khi kết thúc: " + ex.Message);
             }
             finally
             {
+                if (error != null) Say((_opt.English ? "error: " : "lỗi: ") + error);
                 LastResult = new Dictionary<string, object>
                 {
                     { "running", false },
                     { "ended", error != null ? "error" : cancelled ? "stopped" : "finished" },
-                    { "source", _source },
+                    { "shows", _stage.What },
                     { "drawing", SafeName() },
-                    { "objects_total", _plan.Total },
+                    { "objects_total", _plan.Items.Count },
                     { "objects_animated", _drawn },
                     { "objects_added_at_once", added },
                     { "hidden_objects_copied", _plan.Rest.Count },
-                    { "elapsed_s", Math.Round(_clock.Elapsed.TotalSeconds, 1) },
-                    { "target_s", _seconds },
+                    { "elapsed_s", Math.Round(_show, 1) },
+                    { "expected_s", Math.Round(_plan.Expected, 1) },
                 };
+                if (_paused >= 1) LastResult["paused_s"] = Math.Round(_paused, 1);
+                if (_opt.Path != null) LastResult["source"] = _opt.Path;
+                if (warning != null) LastResult["warning"] = warning;
                 if (error != null) LastResult["error"] = error;
-                _src.Dispose();
+                _stage.Dispose();
                 Current = null;
             }
-            return added;
         }
 
         string SafeName()
@@ -208,13 +240,14 @@ namespace AcadMcp.SwarmRebuild
             if (e.Document != _doc || _stopped) return;
             _stopped = true;
             Shutdown();
-            try { foreach (Agent a in _agents) a.Dispose(); } catch { }
+            Clear();
             LastResult = new Dictionary<string, object>
             {
-                { "running", false }, { "ended", "drawing closed" }, { "source", _source },
-                { "objects_total", _plan.Total }, { "objects_animated", _drawn },
+                { "running", false }, { "ended", "drawing closed" }, { "shows", _stage.What },
+                { "objects_total", _plan.Items.Count }, { "objects_animated", _drawn },
             };
-            _src.Dispose();
+            if (_opt.Path != null) LastResult["source"] = _opt.Path;
+            _stage.Dispose();
             Current = null;
         }
 
@@ -225,76 +258,42 @@ namespace AcadMcp.SwarmRebuild
             _timer.Dispose();
             _clock.Stop();
             AcApp.DocumentManager.DocumentToBeDestroyed -= OnDocumentToBeDestroyed;
+            try { _stage.Unwatch(); } catch { }
             _sound.Dispose();
         }
 
-        // The user zoomed: resize the cursors so that they keep their size on screen
-        void FollowZoom()
+        // Takes the cursors and the board off the screen
+        void Clear()
         {
-            double size;
-            try { size = Convert.ToDouble(AcApp.GetSystemVariable("VIEWSIZE")) * CursorScale; }
+            foreach (Agent a in _agents) { try { a.Dispose(); } catch { } }
+            try { if (_board != null) _board.Dispose(); } catch { }
+        }
+
+        // The user zoomed or moved the view: the cursors keep their size on the screen, the board its corner
+        void FollowView()
+        {
+            double height, ratio;
+            Point3d center;
+            try
+            {
+                height = Convert.ToDouble(AcApp.GetSystemVariable("VIEWSIZE"));
+                center = ((Point3d)AcApp.GetSystemVariable("VIEWCTR")).TransformBy(_doc.Editor.CurrentUserCoordinateSystem);
+                ratio = SwarmRun.ScreenRatio();
+            }
             catch { return; }
-            if (!(size > 0) || Math.Abs(size - _cursorSize) <= _cursorSize * 0.03) return;
-            _cursorSize = size;
-            foreach (Agent a in _agents) a.SetSize(size);
-        }
-
-        void CloneItems(List<Item> items)
-        {
-            var ids = new ObjectIdCollection();
-            foreach (Item it in items) ids.Add(it.Id);
-            CloneIds(ids, items);
-        }
-
-        // Copies real objects from the source into the model space of the open drawing; their layers, blocks, text and
-        // dimension styles come along.
-        void CloneIds(ObjectIdCollection ids, List<Item> items)
-        {
-            if (ids.Count == 0) return;
-            var srcIds = new HashSet<ObjectId>();
-            foreach (ObjectId id in ids) srcIds.Add(id);
-
-            var map = new IdMapping();
-            _src.WblockCloneObjects(ids, _destMs, map, DuplicateRecordCloning.Ignore, false);
-
-            var hatchSrc = items == null
-                ? new HashSet<ObjectId>()
-                : new HashSet<ObjectId>(items.Where(i => i.IsHatch).Select(i => i.Id));
-            var created = new List<ObjectId>();
-            var hatchDest = new ObjectIdCollection();
-            foreach (IdPair pair in map)
+            if (!(height > 0)) return;
+            double size = height * CursorScale;
+            if (Math.Abs(size - _cursorSize) > _cursorSize * 0.03)
             {
-                if (!pair.IsCloned || !srcIds.Contains(pair.Key)) continue;
-                created.Add(pair.Value);
-                if (hatchSrc.Contains(pair.Key)) hatchDest.Add(pair.Value);
+                _cursorSize = size;
+                foreach (Agent a in _agents) a.SetSize(size);
             }
-
-            // Outside a command AutoCAD does not draw the new objects by itself (they would all appear at the final
-            // Regen): mark them so that they are drawn now.
-            using (Transaction tr = _doc.TransactionManager.StartTransaction())
-            {
-                foreach (ObjectId id in created)
-                {
-                    var ent = tr.GetObject(id, OpenMode.ForWrite, false, true) as Entity;
-                    if (ent != null) ent.RecordGraphicsModified(true);
-                }
-
-                // Hatches go to the bottom so that they do not cover the lines
-                if (hatchDest.Count > 0)
-                {
-                    var ms = (BlockTableRecord)tr.GetObject(_destMs, OpenMode.ForRead);
-                    var dot = (DrawOrderTable)tr.GetObject(ms.DrawOrderTableId, OpenMode.ForWrite);
-                    dot.MoveToBottom(hatchDest);
-                }
-
-                _doc.TransactionManager.QueueForGraphicsFlush();
-                tr.Commit();
-            }
+            if (_board != null) _board.Update(center, height, ratio, _show + _after, _show, _plan.Expected, _drawn, _plan.Items.Count, _agents);
         }
 
-        void TryWrite(string msg)
+        void Say(string msg)
         {
-            try { _doc.Editor.WriteMessage(msg); } catch { }
+            try { _doc.Editor.WriteMessage("\nSwarmRebuild: " + msg + "\n"); } catch { }
         }
     }
 
@@ -302,6 +301,26 @@ namespace AcadMcp.SwarmRebuild
     internal static class Gfx
     {
         static bool _internalOk = true;
+
+        /// <summary>
+        /// Does something with a drawing in front: cursors can only be taken off, and objects drawn, in the drawing on the
+        /// screen. The one the user looks at comes back afterwards.
+        /// </summary>
+        public static void InFront(Document doc, Action what)
+        {
+            Document now = AcApp.DocumentManager.MdiActiveDocument;
+            bool away = now != null && now != doc;
+            if (away)
+            {
+                try { AcApp.DocumentManager.MdiActiveDocument = doc; }
+                catch (System.Exception ex) { Bridge.Log("SwarmRebuild, bring the drawing to the front: " + ex.Message); }
+            }
+            try { what(); }
+            finally
+            {
+                if (away) try { AcApp.DocumentManager.MdiActiveDocument = now; } catch { }
+            }
+        }
 
         public static void Flush(Document doc)
         {

@@ -74,6 +74,31 @@ namespace AcadMcp
             return d;
         }
 
+        /// <summary>Copies the records of the views and the stored values of another drawing (SwarmRebuild into an empty one). Returns how many views.</summary>
+        public static int CopyStore(Database from, Database to)
+        {
+            int views = 0;
+            using (Transaction ft = from.TransactionManager.StartTransaction())
+            using (Transaction tt = to.TransactionManager.StartTransaction())
+            {
+                DBDictionary a = Store(from, ft, false);
+                if (a != null && a.Count > 0)
+                {
+                    DBDictionary b = Store(to, tt, true);
+                    foreach (DBDictionaryEntry en in a)
+                    {
+                        string v = Read(ft, a, en.Key);
+                        if (v == null) continue;
+                        Write(tt, b, en.Key, v);
+                        if (en.Key.StartsWith(ViewKey)) views++;
+                    }
+                }
+                tt.Commit();
+                ft.Commit();
+            }
+            return views;
+        }
+
         static string Read(Transaction tr, DBDictionary d, string key)
         {
             if (d == null || !d.Contains(key)) return null;
@@ -237,6 +262,27 @@ namespace AcadMcp
                     case Circle c: return head + Pt(c.Center) + ";" + N(c.Radius);
                     case DBText t: return head + t.TextString + ";" + Pt(t.Position) + ";" + N(t.Height * 10);
                     case MText m: return head + m.Contents + ";" + Pt(m.Location) + ";" + N(m.TextHeight * 10);
+                    case Table tb:   // a BlockReference too, of a block without a name of its own: what its cells say and show counts
+                        {
+                            Vector3d dir = tb.Direction.GetNormal();   // Rotation stays 0 when a table is turned
+                            var sb = new StringBuilder(head + Pt(tb.Position) + ";" + Math.Round(dir.X, 3) + "," + Math.Round(dir.Y, 3) + ";" + N(tb.Width) + ";" + N(tb.Height) + ";" + tb.Rows.Count + "x" + tb.Columns.Count);
+                            for (int i = 0; i < tb.Rows.Count; i++)
+                                for (int j = 0; j < tb.Columns.Count; j++)
+                                {
+                                    Cell cell = tb.Cells[i, j];
+                                    sb.Append("\u001f" + cell.TextString);
+                                    foreach (CellContent cc in cell.Contents)
+                                    {
+                                        // a symbol in the cell: its block and the values of its attributes
+                                        if (cc.ContentTypes != CellContentTypes.Block || cc.BlockTableRecordId.IsNull) continue;
+                                        var sym = (BlockTableRecord)tr.GetObject(cc.BlockTableRecordId, OpenMode.ForRead);
+                                        sb.Append("\u001e" + sym.Name);
+                                        foreach (ObjectId aid in sym)
+                                            if (tr.GetObject(aid, OpenMode.ForRead) is AttributeDefinition ad && !ad.Constant) sb.Append(";" + ad.Tag + "=" + cc.GetBlockAttributeValue(aid));
+                                    }
+                                }
+                            return sb.ToString();
+                        }
                     case BlockReference br:
                         {
                             var sb = new StringBuilder(head + U.BlockName(tr, br) + ";" + Pt(br.Position) + ";" + Math.Round(br.Rotation, 3) + ";" + Math.Round(br.ScaleFactors.X, 3));

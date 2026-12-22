@@ -1,9 +1,11 @@
 // SwarmRebuild in the bridge: swarm_rebuild / swarm_status / swarm_stop, and the commands SRSWARM / SRSWARMSTOP typed in
 // AutoCAD. A show for demo videos: up to 30 coloured cursors replay an existing drawing into the open one stroke by
-// stroke. It is an animation of a finished drawing; the source file is only read.
+// stroke, each with one job (walls, doors, dimensions...) and named after it. It is an animation of a finished drawing;
+// the source file is only read. New objects of the drawing tools are shown the same way: SwarmLive.cs.
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.EditorInput;
 using Autodesk.AutoCAD.Geometry;
@@ -17,10 +19,12 @@ namespace AcadMcp.SwarmRebuild
 {
     public sealed class SwarmOptions
     {
-        public string Path;
+        public string Path;             // the source .dwg; null for new objects
         public double Seconds = 45;
-        public int Agents = 8;
+        public int Agents;              // 0: as many as the drawing keeps busy
         public bool Sound;
+        public bool Board = true;       // the list of the cursors at the left of the view
+        public bool English;
         public bool AllowExisting;
         public Extents3d? Window;
     }
@@ -32,6 +36,9 @@ namespace AcadMcp.SwarmRebuild
 
         public static bool Running { get { return Player.Current != null; } }
 
+        /// <summary>An existing drawing is being replayed (not new objects, which are in the drawing already).</summary>
+        public static bool Rebuilding { get { return Running && Player.Current.Stage is CopyStage; } }
+
         public const string BusyMessage =
             "SwarmRebuild is rebuilding the drawing: tools that change the drawing wait until it ends. " +
             "Call swarm_status to follow it, or swarm_stop to finish at once (the rest of the drawing is added).";
@@ -39,7 +46,7 @@ namespace AcadMcp.SwarmRebuild
         /// <summary>Whether a bridge command must wait for the run (it would edit the drawing under the animation).</summary>
         public static bool Blocks(Command def)
         {
-            if (!Running || def == null) return false;
+            if (!Rebuilding || def == null) return false;
             if (def.Name == "swarm_stop" || def.Name == "swarm_status" || def.Name == "swarm_rebuild") return false;
             return def.Mode == Mode.Write || def.Mode == Mode.CommandContext || def.Mode == Mode.Lisp;
         }
@@ -47,6 +54,7 @@ namespace AcadMcp.SwarmRebuild
         /// <summary>Starts a run. On AutoCAD's main thread with the document locked (a command, or a Write job).</summary>
         public static Dictionary<string, object> Start(Document doc, SwarmOptions o)
         {
+            if (Live.Showing) Live.Finish();   // new objects still being drawn: they appear at once
             if (Running) throw new McpError("A SwarmRebuild run is already going: wait for it (swarm_status) or call swarm_stop.");
             if (doc == null) throw new McpError("No drawing is open in AutoCAD: call new_drawing first.");
             if (string.IsNullOrWhiteSpace(o.Path)) throw new McpError("path (the source .dwg) is required");
@@ -55,8 +63,8 @@ namespace AcadMcp.SwarmRebuild
             if (!string.Equals(System.IO.Path.GetExtension(path), ".dwg", StringComparison.OrdinalIgnoreCase))
                 throw new McpError("The source must be a .dwg file: " + path);
 
+            o.Path = path;
             double seconds = Math.Max(MinSeconds, Math.Min(MaxSeconds, o.Seconds));
-            int agentsWanted = Math.Max(1, Math.Min(MaxAgents, o.Agents));
 
             Database db = doc.Database;
             int existing = CountModelSpace(db);
@@ -66,95 +74,138 @@ namespace AcadMcp.SwarmRebuild
 
             // Read the source into a side database (read only)
             var src = new Database(false, true);
-            var plan = new Plan();
-            List<Item> items;
             try
             {
-                src.ReadDwgFile(path, FileOpenMode.OpenForReadAndAllShare, true, "");
-                src.CloseInput(true);
-                items = Planner.Collect(src, plan, o.Window);
+                var plan = new Plan();
+                try
+                {
+                    src.ReadDwgFile(path, FileOpenMode.OpenForReadAndAllShare, true, "");
+                    src.CloseInput(true);
+                    Planner.Collect(src, plan, o.Window);
+                }
+                catch (System.Exception ex)
+                {
+                    throw new McpError("Cannot read the source drawing: " + Bridge.ErrorText(ex));
+                }
+                if (plan.Items.Count == 0)
+                    throw new McpError(o.Window.HasValue
+                        ? "No visible object of the source model space lies in the window."
+                        : "The model space of the source drawing has no visible object.");
+                return Run(doc, src, plan, o, seconds, existing);
             }
-            catch (McpError)
+            catch
             {
-                src.Dispose();
+                if (!Running) src.Dispose();   // a run that has started closes it itself
                 throw;
             }
-            catch (System.Exception ex)
-            {
-                src.Dispose();
-                throw new McpError("Cannot read the source drawing: " + Bridge.ErrorText(ex));
-            }
-            if (items.Count == 0)
-            {
-                src.Dispose();
-                throw new McpError(o.Window.HasValue
-                    ? "No visible object of the source model space lies in the window."
-                    : "The model space of the source drawing has no visible object.");
-            }
+        }
 
-            // A few variables so that dashed lines and units look like the original
+        static Dictionary<string, object> Run(Document doc, Database src, Plan plan, SwarmOptions o, double seconds, int existing)
+        {
+            Database db = doc.Database;
+            var warnings = new List<object>();
+            Dictionary<string, object> own = null;
+            int views = 0;
             try
             {
-                db.Ltscale = src.Ltscale;
-                db.Insunits = src.Insunits;
+                if (existing > 0) own = Planner.Join(src, db);
+                else
+                {
+                    own = Planner.TakeOver(src, db);
+                    if (!o.Window.HasValue) views = Views.CopyStore(src, db);
+                }
             }
-            catch { /* not essential */ }
-            string warning = null;
-            try { Planner.SyncStyles(src, db); }
             catch (System.Exception ex)
             {
-                warning = "Text and dimension styles were not copied first (" + ex.Message + "): typed text may use another font " +
-                          "until each object is placed.";
+                warnings.Add("Not all styles and settings of the source were taken over (" + ex.Message + "): some objects may look different.");
             }
+            if (own != null && own.Count > 0)
+                warnings.Add("The open drawing has styles, layers or blocks of the same name that look different (kept_from_open_drawing): the " +
+                             "objects using them follow the open drawing.");
 
-            // View on the drawing, start positions of the cursors on an ellipse around it
+            Planner.Assign(plan, Math.Min(MaxAgents, o.Agents), seconds);
+            int n = plan.Crew.Count;
+
             Extents3d ext = plan.Extents;
-            double viewH = ZoomTo(doc.Editor, ext);
-            int n = Math.Max(1, Math.Min(agentsWanted, items.Count));
-            var center = new Point3d((ext.MinPoint.X + ext.MaxPoint.X) / 2, (ext.MinPoint.Y + ext.MaxPoint.Y) / 2, 0);
-            var starts = new Point3d[n];
-            for (int a = 0; a < n; a++)
-            {
-                double ang = Math.PI / 2 + 2 * Math.PI * a / n;
-                starts[a] = center + new Vector3d(Math.Cos(ang) * viewH * 0.65, Math.Sin(ang) * viewH * 0.42, 0);
-            }
-
-            Planner.Assign(items, plan, starts, seconds);
-            var player = new Player(doc, src, plan, starts, viewH * Player.CursorScale, o.Sound, path, seconds);
-            player.Start();
+            Open(doc, new CopyStage(doc, src, plan, o.Path), plan, o, false);
 
             try
             {
-                doc.Editor.WriteMessage("\nSwarmRebuild: {0} đối tượng, {1} con trỏ, khoảng {2} giây. Gõ SRSWARMSTOP để dừng (phần còn lại hiện ngay).\n",
-                                        plan.Total, plan.AgentCount, Math.Round(seconds));
+                doc.Editor.WriteMessage(o.English
+                    ? "\nSwarmRebuild: {0} objects, {1} cursors, about {2} seconds. Type SRSWARMSTOP to stop (the rest appears at once).\n"
+                    : "\nSwarmRebuild: {0} đối tượng, {1} con trỏ, khoảng {2} giây. Gõ SRSWARMSTOP để dừng (phần còn lại hiện ngay).\n",
+                    plan.Items.Count, n, Math.Round(plan.Expected));
             }
             catch { }
 
             var r = new Dictionary<string, object>
             {
                 { "status", "started" },
-                { "source", path },
-                { "objects", plan.Total },
+                { "source", o.Path },
+                { "objects", plan.Items.Count },
                 { "hidden_objects_copied_at_end", plan.Rest.Count },
-                { "agents", plan.AgentCount },
-                { "target_s", seconds },
-                { "phases", new Dictionary<string, object>
+                { "agents", n },
+                { "crew", plan.Crew.Select(m => (object)new Dictionary<string, object>
                     {
-                        { "grids", plan.PhaseCounts[0] }, { "main", plan.PhaseCounts[1] }, { "annotation", plan.PhaseCounts[2] },
-                    }
+                        { "job", string.Join(" + ", m.Stints.Select(t => Jobs.All[t.Job].Name(o.English) + (t.Of > 1 ? " " + t.No : ""))) },
+                        { "objects", m.Stints.Sum(t => t.Works.Count) },
+                    }).ToList()
                 },
+                { "expected_s", Math.Round(plan.Expected, 1) },
                 { "extents", new List<object> { U.Xy(ext.MinPoint), U.Xy(ext.MaxPoint) } },
                 { "note", "The run goes on in AutoCAD on a timer; this call returns at once. swarm_status shows progress. " +
-                          "Tools that change the drawing are refused until it ends or swarm_stop is called. " +
-                          "It replays a finished drawing: describe it as an animation, not as AI drawing it." },
+                          "Tools that change the drawing are refused until it ends or swarm_stop is called. Model space only: layouts are not copied. " +
+                          "It replays a finished drawing, the jobs are read from its layers: describe it as an animation, not as AI drawing it." },
             };
+            if (plan.Expected < seconds * 0.9) r["shorter_than_asked"] = "The drawing is small: it is done sooner than the " + Math.Round(seconds) + " s asked for.";
+            if (views > 0) r["views_kept"] = views;
             if (existing > 0) r["existing_objects_kept"] = existing;
-            if (warning != null) r["warning"] = warning;
+            if (own != null && own.Count > 0) r["kept_from_open_drawing"] = own;
+            if (warnings.Count > 0) r["warnings"] = warnings;
             return r;
+        }
+
+        /// <summary>
+        /// The view on the drawing, with room for the board at its left; the cursors start from their line on the board,
+        /// without a board from an ellipse around the drawing. keepView: only move the view when it has to.
+        /// </summary>
+        internal static void Open(Document doc, Stage stage, Plan plan, SwarmOptions o, bool keepView)
+        {
+            int n = plan.Crew.Count;
+            double left = o.Board ? Board.WidthShare(n) : 0, ratio = ScreenRatio(), viewH = 0;
+            Point3d center = Point3d.Origin;
+            bool stay = false;
+            if (keepView)
+            {
+                viewH = Convert.ToDouble(AcApp.GetSystemVariable("VIEWSIZE"));
+                center = ((Point3d)AcApp.GetSystemVariable("VIEWCTR")).TransformBy(doc.Editor.CurrentUserCoordinateSystem);
+                stay = Live.WellInView(plan.Extents, center, viewH, ratio, left);
+            }
+            if (!stay) viewH = ZoomTo(doc.Editor, plan.Extents, left, keepView ? 0.3 * ModelHeight(doc.Database) : 0, out center);
+            var starts = new Point3d[n];
+            for (int a = 0; a < n; a++)
+            {
+                double ang = Math.PI / 2 + 2 * Math.PI * a / n;
+                starts[a] = o.Board ? Board.Beside(center, viewH, ratio, n, a)
+                                    : center + new Vector3d(Math.Cos(ang) * viewH * 0.65, Math.Sin(ang) * viewH * 0.42, 0);
+            }
+            new Player(doc, stage, plan, starts, viewH * Player.CursorScale, o).Start();
+        }
+
+        // So that a small addition is seen with what lies around it
+        static double ModelHeight(Database db)
+        {
+            try
+            {
+                double h = db.Extmax.Y - db.Extmin.Y;
+                return h > 0 && h < 1e9 ? h : 0;
+            }
+            catch { return 0; }
         }
 
         public static Dictionary<string, object> Status()
         {
+            if (Live.Showing) return Live.Progress();
             Player p = Player.Current;
             if (p != null) return p.Progress();
             if (Player.LastResult != null) return new Dictionary<string, object>(Player.LastResult);
@@ -163,6 +214,7 @@ namespace AcadMcp.SwarmRebuild
 
         public static Dictionary<string, object> Stop()
         {
+            if (Live.Showing) { Live.Finish(); return Status(); }
             Player p = Player.Current;
             if (p == null)
             {
@@ -182,8 +234,10 @@ namespace AcadMcp.SwarmRebuild
             {
                 Path = p.ReqStr("path"),
                 Seconds = p.Num("seconds", 45),
-                Agents = p.Int("agents", 8),
+                Agents = Math.Max(0, p.Int("agents", 0)),
                 Sound = p.Bool("sound", false),
+                Board = p.Bool("board", true),
+                English = p.Str("language") == "en",
                 AllowExisting = p.Bool("allow_existing", false),
             };
             if (p.Has("window"))
@@ -217,23 +271,30 @@ namespace AcadMcp.SwarmRebuild
             return count;
         }
 
-        // Zooms on the extents keeping the window ratio; returns the view height (drawing units).
-        // Assumes a plan view in WCS without view twist.
-        static double ZoomTo(Editor ed, Extents3d ext)
+        /// <summary>Width of the drawing window over its height.</summary>
+        internal static double ScreenRatio()
         {
-            double w = Math.Max(ext.MaxPoint.X - ext.MinPoint.X, 1e-6);
-            double h = Math.Max(ext.MaxPoint.Y - ext.MinPoint.Y, 1e-6);
-            double ratio = 1.6;
             try
             {
                 var scr = (Point2d)AcApp.GetSystemVariable("SCREENSIZE");
-                if (scr.Y > 0) ratio = scr.X / scr.Y;
+                if (scr.X > 0 && scr.Y > 0) return scr.X / scr.Y;
             }
             catch { }
-            double viewH = Math.Max(h, w / ratio) * 1.12;
+            return 1.6;
+        }
+
+        // Zooms on the extents with a strip kept free at the left (left: its width as a share of the view height).
+        // least: a view height not to go below. Returns the view height (drawing units). Assumes a plan view in WCS without view twist.
+        static double ZoomTo(Editor ed, Extents3d ext, double left, double least, out Point3d center)
+        {
+            double w = Math.Max(ext.MaxPoint.X - ext.MinPoint.X, 1e-6);
+            double h = Math.Max(ext.MaxPoint.Y - ext.MinPoint.Y, 1e-6);
+            double ratio = ScreenRatio(), room = Math.Max(ratio - left, ratio * 0.5);
+            double viewH = Math.Max(Math.Max(h, w / room) * 1.08, least);
+            center = new Point3d((ext.MinPoint.X + ext.MaxPoint.X) / 2 - (ratio - room) * viewH / 2, (ext.MinPoint.Y + ext.MaxPoint.Y) / 2, 0);
             using (ViewTableRecord view = ed.GetCurrentView())
             {
-                view.CenterPoint = new Point2d((ext.MinPoint.X + ext.MaxPoint.X) / 2, (ext.MinPoint.Y + ext.MaxPoint.Y) / 2);
+                view.CenterPoint = new Point2d(center.X, center.Y);
                 view.Height = viewH;
                 view.Width = viewH * ratio;
                 ed.SetCurrentView(view);
@@ -247,7 +308,7 @@ namespace AcadMcp.SwarmRebuild
     {
         // Kept between runs in the same AutoCAD session
         static double _seconds = 45;
-        static int _agents = 8;
+        static int _agents;
         static bool _sound = true;
 
         [CommandMethod("SRSWARM", CommandFlags.Modal)]
@@ -282,9 +343,9 @@ namespace AcadMcp.SwarmRebuild
             if (pdr.Status != PromptStatus.OK) return;
             _seconds = pdr.Value;
 
-            var pio = new PromptIntegerOptions("\nSố con trỏ tối đa")
+            var pio = new PromptIntegerOptions("\nSố con trỏ, mỗi con trỏ một việc (0 = tự chọn)")
             {
-                LowerLimit = 1, UpperLimit = SwarmRun.MaxAgents, DefaultValue = _agents, UseDefaultValue = true,
+                LowerLimit = 0, UpperLimit = SwarmRun.MaxAgents, DefaultValue = _agents, UseDefaultValue = true,
             };
             PromptIntegerResult pir = ed.GetInteger(pio);
             if (pir.Status != PromptStatus.OK) return;
@@ -307,11 +368,11 @@ namespace AcadMcp.SwarmRebuild
             }
         }
 
-        [CommandMethod("SRSWARMSTOP", CommandFlags.Modal)]
+        [CommandMethod("SRSWARMSTOP", CommandFlags.Session)]   // also typed in another drawing
         public void SwarmStopCommand()
         {
             Document doc = AcApp.DocumentManager.MdiActiveDocument;
-            if (!SwarmRun.Running)
+            if (!SwarmRun.Running && !Live.Showing)
             {
                 if (doc != null) doc.Editor.WriteMessage("\nKhông có lượt dựng nào đang chạy.");
                 return;

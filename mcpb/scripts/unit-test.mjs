@@ -4333,9 +4333,9 @@ async function smoke() {
     const list = await rpc('tools/list', {});
     assert.ok(list.result, list.error?.message);
     const names = list.result.tools.map((t) => t.name);
-    assert.equal(names.length, 98, names.join(','));
+    assert.equal(names.length, 99, names.join(','));
     assert.ok(names.includes('insert_plan_symbols'));
-    for (const t of ['swarm_rebuild', 'swarm_status', 'swarm_stop', 'draw_plan', 'screenshot', 'install_autocad_bridge', 'quantity_takeoff', 'draw_electrical_plan', 'draw_plumbing_plan', 'plumbing_calc', 'measure_model', 'verify_quantities', 'list_views', 'standardize_layers', 'close_drawing', 'read_plan', 'revision_cloud', 'compare_drawings', 'stretch_entities', 'replace_text', 'convert_vietnamese_text', 'describe_drawing', 'check_annotations', 'list_texts', 'update_texts', 'clean_drawing', 'describe_folder', 'manage_images', 'retitle_view', 'update_title_blocks', 'lighting_calc', 'draw_key_plan', 'draw_detail_callout', 'import_pdf', 'retype_pdf_text', 'furniture_schedule', 'draw_cable_tray_plan', 'cable_tray_schedule']) assert.ok(names.includes(t));
+    for (const t of ['swarm_rebuild', 'swarm_live', 'swarm_status', 'swarm_stop', 'draw_plan', 'screenshot', 'install_autocad_bridge', 'quantity_takeoff', 'draw_electrical_plan', 'draw_plumbing_plan', 'plumbing_calc', 'measure_model', 'verify_quantities', 'list_views', 'standardize_layers', 'close_drawing', 'read_plan', 'revision_cloud', 'compare_drawings', 'stretch_entities', 'replace_text', 'convert_vietnamese_text', 'describe_drawing', 'check_annotations', 'list_texts', 'update_texts', 'clean_drawing', 'describe_folder', 'manage_images', 'retitle_view', 'update_title_blocks', 'lighting_calc', 'draw_key_plan', 'draw_detail_callout', 'import_pdf', 'retype_pdf_text', 'furniture_schedule', 'draw_cable_tray_plan', 'cable_tray_schedule']) assert.ok(names.includes(t));
     const ping = await rpc('tools/call', { name: 'ping', arguments: {} });
     assert.equal(ping.result.isError, true);
     assert.match(ping.result.content[0].text, /Cannot connect to AutoCAD/);
@@ -4367,13 +4367,15 @@ async function smoke() {
 }
 
 // ---- the update of furniture blocks through the server, against a stand-in for the bridge: a drawing kept in memory
-async function standIn() {
+async function standIn(env = {}) {
   const os = await import('node:os'), fsp = await import('node:fs/promises'), net = await import('node:net');
   const dwg = { ents: new Map(), blocks: new Map(), views: new Map(), rooms: {}, next: 1, log: [] };
   const wild = (p) => new RegExp(`^${p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, 'i');
   const run = (cmd, p) => {
     dwg.log.push(cmd);
+    dwg.last = p;
     if (cmd === 'ping') return { bridge: '1.9.0' };
+    if (cmd.startsWith('swarm_')) return { got: p };
     if (cmd === 'drawing_info') return { units: 'mm', ltscale: 1, model_space_entities: dwg.ents.size, extents: { min: [0, 0], max: [20000, 20000] } };
     if (cmd === 'view_list') {
       const live = {};
@@ -4425,7 +4427,7 @@ async function standIn() {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'acadmcp-'));
   const file = path.join(dir, 'plan.json');
-  const child = spawn(process.execPath, [path.join(ROOT, 'dist', 'bundle', 'server', 'index.mjs')], { env: { ...process.env, AUTOCAD_MCP_PORT: String(srv.address().port) }, stdio: ['pipe', 'pipe', 'inherit'] });
+  const child = spawn(process.execPath, [path.join(ROOT, 'dist', 'bundle', 'server', 'index.mjs')], { env: { ...process.env, AUTOCAD_MCP_LIVE: '', ...env, AUTOCAD_MCP_PORT: String(srv.address().port) }, stdio: ['pipe', 'pipe', 'inherit'] });
   const waiters = new Map();
   let buf = '', id = 0;
   child.stdout.on('data', (d) => {
@@ -4452,6 +4454,55 @@ async function standIn() {
     await fsp.rm(dir, { recursive: true, force: true });
   };
   return { dwg, dir, file, fsp, tool, close };
+}
+
+// what the SwarmRebuild tools hand to the bridge
+async function swarmFlow() {
+  const { tool, close } = await standIn();
+  try {
+    const { _timeout, ...a } = (await tool('swarm_rebuild', { path: 'C:/a.dwg' })).got;
+    assert.deepEqual(a, { path: 'C:/a.dwg', seconds: 45, agents: 0, board: true, sound: false, allow_existing: false, language: 'vi' });
+    const b = (await tool('swarm_rebuild', { path: 'C:/a.dwg', agents: 30, board: false, language: 'en', window: [[0, 0], [10, 10]] })).got;
+    assert.ok(b.agents === 30 && b.board === false && b.language === 'en' && b.window.length === 2, JSON.stringify(b));
+    assert.match((await tool('swarm_rebuild', { path: 'C:/a.dwg', agents: 31 })).error, /agents|30/);
+    assert.ok((await tool('swarm_status', {})).got && (await tool('swarm_stop', {})).got);
+  } finally {
+    await close();
+  }
+}
+
+// which drawing commands ask the bridge to show the new objects stroke by stroke
+async function liveFlow() {
+  const line = { entities: [{ type: 'line', points: [[0, 0], [1000, 0]], layer: '0' }] }, how = { seconds: 0, agents: 0, board: true, sound: false, language: 'vi' };
+  const { dwg, tool, close } = await standIn();
+  try {
+    await tool('draw_entities', line);
+    assert.deepEqual(dwg.last.live, how, 'on by default');
+    const plan = { walls: [{ points: [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], closed: true, thickness: 200 }], confirmed: true };
+    const a = await tool('draw_plan', plan);
+    assert.ok(!a.error && dwg.last.live, JSON.stringify(a).slice(0, 300));
+    await tool('draw_plan', { ...plan, update: true });
+    assert.ok(dwg.last.view?.erase && !dwg.last.live, 'a view drawn again in its place appears at once');
+    assert.deepEqual(await tool('swarm_live', { seconds: 12, agents: 5, board: false }), { enabled: true, seconds: 12, agents: 5, board: false, sound: false });
+    await tool('draw_entities', line);
+    assert.deepEqual(dwg.last.live, { ...how, seconds: 12, agents: 5, board: false });
+    assert.equal((await tool('swarm_live', { enabled: false })).enabled, false);
+    await tool('draw_entities', line);
+    assert.equal(dwg.last.live, undefined);
+    assert.equal((await tool('swarm_live', {})).enabled, false, 'without arguments nothing changes');
+  } finally {
+    await close();
+  }
+  const off = await standIn({ AUTOCAD_MCP_LIVE: 'false' });
+  try {
+    await off.tool('draw_entities', line);
+    assert.equal(off.dwg.last.live, undefined, 'off by the setting');
+    await off.tool('swarm_live', { enabled: true });
+    await off.tool('draw_entities', line);
+    assert.deepEqual(off.dwg.last.live, how);
+  } finally {
+    await off.close();
+  }
 }
 
 async function updateFlow() {
@@ -4712,7 +4763,7 @@ for (const [name, fn] of tests) {
   }
 }
 // the tests through the server have a server each: side by side
-const flows = [['smoke test', smoke], ['update through the server', updateFlow], ['the model through the server', modelFlow], ['services through the server', servicesFlow]];
+const flows = [['smoke test', smoke], ['update through the server', updateFlow], ['the model through the server', modelFlow], ['services through the server', servicesFlow], ['SwarmRebuild through the server', swarmFlow], ['new drawings stroke by stroke', liveFlow]];
 await Promise.all(flows.map(async ([name, fn]) => {
   try {
     await fn();

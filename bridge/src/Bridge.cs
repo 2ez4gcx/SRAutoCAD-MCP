@@ -252,6 +252,7 @@ namespace AcadMcp
             public Exception Error;
             public bool Busy;
             public string BusyCommand;
+            public bool Held;       // waits until the new objects are shown
             public readonly ManualResetEvent Done = new ManualResetEvent(false);
 
             public void RunOnMain()
@@ -271,6 +272,8 @@ namespace AcadMcp
                     }
                     // a SwarmRebuild run is drawing into the open drawing: edits wait until it ends
                     if (SwarmRebuild.SwarmRun.Blocks(Def)) throw new McpError(SwarmRebuild.SwarmRun.BusyMessage);
+                    // new objects are being shown: what looks at the drawing, or leaves it, waits until all of them appear
+                    if (SwarmRebuild.Live.Holds(Def)) { Held = true; return; }
                     var ctx = new Ctx(doc, Def.Name);
                     switch (Def.Mode)
                     {
@@ -285,6 +288,7 @@ namespace AcadMcp
                         case Mode.Write:
                             string undoName = "MCP_" + Def.Name.ToUpperInvariant();
                             using (doc.LockDocument(DocumentLockMode.Write, undoName, undoName, false))
+                            using (SwarmRebuild.Live.Capture(ctx, Params))   // new objects are shown stroke by stroke, when asked
                                 Result = Def.Fn(ctx, Params);
                             Media.Touched(doc);
                             break;
@@ -329,6 +333,7 @@ namespace AcadMcp
             if (!Commands.Table.TryGetValue(name, out def)) throw new McpError("Unsupported command: " + name);
             // AutoCAD busy in a command (or a dialog): retry for a few seconds before giving up.
             DateTime deadline = DateTime.UtcNow.AddSeconds(p.Num("_busy_wait", 8));
+            DateTime shown = DateTime.UtcNow.AddSeconds(Math.Max(5, Math.Min(90, p.Num("_timeout", 600) * 0.75)));
             while (true)
             {
                 Command run = def.ModeFor == null ? def : new Command { Name = def.Name, Fn = def.Fn, Mode = def.ModeFor(p) };
@@ -341,6 +346,12 @@ namespace AcadMcp
                 if (!job.Done.WaitOne(TimeSpan.FromSeconds(Math.Max(5, p.Num("_timeout", 600)))))
                     throw new McpError("AutoCAD did not finish '" + name + "' in time. It may still be running or waiting for input " +
                         "in AutoCAD (press Esc there).");
+                if (job.Held)
+                {
+                    if (DateTime.UtcNow > shown) _ui.BeginInvoke(new Action(SwarmRebuild.Live.Finish));
+                    Thread.Sleep(200);
+                    continue;
+                }
                 if (job.Busy)
                 {
                     if (DateTime.UtcNow < deadline) { Thread.Sleep(300); continue; }

@@ -1,11 +1,8 @@
-// SwarmRebuild - scan and split the work: read the source model, give each object a "weight" (how long it takes to
-// draw), split the objects into three phases (grids, main work, dimensions/text) and share each phase evenly between
-// the cursors, area by area, each cursor going to the nearest next object.
+// SwarmRebuild - reads the source model: what each object is, how long it takes to draw (its weight) and which job it
+// belongs to; the crew (SwarmCrew.cs) then shares the jobs. Also what goes over before the show: styles and layers.
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
-using System.Text;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
 
@@ -15,12 +12,9 @@ namespace AcadMcp.SwarmRebuild
     internal sealed class Item
     {
         public ObjectId Id;          // id in the source database
-        public string Layer;
-        public int Phase;            // 0 = grids, 1 = main work, 2 = dimensions/text
-        public bool IsHatch;
         public Extents3d Ext;
         public Point3d Start, End;   // the cursor goes to Start and ends at End
-        public double Weight = 1;    // drawing time is proportional to it
+        public Work Work;            // the object as the crew sees it: job, weight, place
 
         // Strokes of the object (made when a cursor takes the object, dropped when it is drawn)
         public List<Part> Parts;
@@ -29,24 +23,21 @@ namespace AcadMcp.SwarmRebuild
 
     internal sealed class Plan
     {
-        public const int PhaseCount = 3;
-        public List<Item>[][] Queues;                              // [cursor][phase]
-        public ObjectIdCollection Rest = new ObjectIdCollection(); // copied silently at the end
-        public int Total, AgentCount;
-        public int[] PhaseCounts = new int[PhaseCount];
-        public double Unit;                                         // seconds per unit of Weight
+        public readonly List<Item> Items = new List<Item>();
+        public readonly ObjectIdCollection Rest = new ObjectIdCollection(); // hidden or infinite: copied silently at the end
+        public List<Member> Crew;
+        public double Unit;           // seconds per unit of weight
+        public double Expected;       // seconds the drawing takes
         public Extents3d Extents;
         public bool HasExtents;
+
+        public List<Work> Works { get { return Items.Select(i => i.Work).ToList(); } }
     }
 
     internal static class Planner
     {
-        // Compared with the layer name without accents, upper case, without separators.
-        static readonly string[] FirstKeys = { "AXIS", "GRID", "TRUC" };
-        static readonly string[] LastKeys = { "DIM", "TEXT", "ANNO", "KICHTHUOC", "GHICHU" };
-
-        const int NearestLimit = 4000; // above this a simple sort is used (speed)
         const double MaxWeight = 7;    // the most complex object takes 7 times as long as a line
+        const double Slowest = 1.5;    // seconds for a line at most: a small drawing ends early
 
         static bool Intersects(Extents3d a, Extents3d w)
         {
@@ -54,19 +45,16 @@ namespace AcadMcp.SwarmRebuild
                    a.MinPoint.Y <= w.MaxPoint.Y && a.MaxPoint.Y >= w.MinPoint.Y;
         }
 
-        // "Scan": the whole model space of the source drawing (or what crosses the window)
-        public static List<Item> Collect(Database src, Plan plan, Extents3d? window)
+        // The whole model space of the source drawing (or what crosses the window), or only the objects given
+        public static void Collect(Database src, Plan plan, Extents3d? window, IEnumerable<ObjectId> only = null)
         {
-            var items = new List<Item>();
             var layerShown = new Dictionary<ObjectId, bool>();
             var blockSize = new Dictionary<ObjectId, int>();
 
             using (Transaction tr = src.TransactionManager.StartTransaction())
             {
-                var bt = (BlockTable)tr.GetObject(src.BlockTableId, OpenMode.ForRead);
-                var ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
-
-                foreach (ObjectId id in ms)
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(src), OpenMode.ForRead);
+                foreach (ObjectId id in only ?? ms.Cast<ObjectId>())
                 {
                     var ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
                     if (ent == null) continue;
@@ -85,17 +73,9 @@ namespace AcadMcp.SwarmRebuild
                         continue;
                     }
 
-                    var it = new Item
-                    {
-                        Id = id,
-                        Layer = ent.Layer,
-                        IsHatch = ent is Hatch,
-                        Ext = ext,
-                        Start = ext.MinPoint,
-                        End = ext.MaxPoint
-                    };
+                    var it = new Item { Id = id, Ext = ext, Start = ext.MinPoint, End = ext.MaxPoint };
 
-                    // Rough start/end to split the work; the exact ones are taken when drawing
+                    // Rough start/end to share the work; the exact ones are taken when drawing
                     var cv = ent as Curve;
                     var tx = ent as DBText;
                     if (cv != null)
@@ -108,19 +88,32 @@ namespace AcadMcp.SwarmRebuild
                         it.End = new Point3d(ext.MaxPoint.X, ext.MinPoint.Y, ext.MinPoint.Z);
                     }
 
-                    try { it.Weight = Math.Max(1, Math.Min(MaxWeight, WeightOf(tr, ent, blockSize))); }
-                    catch { it.Weight = 1.5; }
-
-                    it.Phase = PhaseOf(it.Layer);
+                    double weight;
+                    try { weight = Math.Max(1, Math.Min(MaxWeight, WeightOf(tr, ent, blockSize))); }
+                    catch { weight = 1.5; }
+                    it.Work = new Work
+                    {
+                        Job = Jobs.Of(ent.Layer, KindOf(ent)), Weight = weight,
+                        X = it.Start.X, Y = it.Start.Y, EndX = it.End.X, EndY = it.End.Y,
+                    };
 
                     if (plan.HasExtents) plan.Extents.AddExtents(ext);
                     else { plan.Extents = ext; plan.HasExtents = true; }
 
-                    items.Add(it);
+                    plan.Items.Add(it);
                 }
                 tr.Commit();
             }
-            return items;
+        }
+
+        static Kind KindOf(Entity e)
+        {
+            if (e is Dimension) return Kind.Dimension;
+            if (e is Hatch) return Kind.Hatch;
+            if (e is Table) return Kind.Table;          // a Table is a BlockReference too: first
+            if (e is BlockReference) return Kind.Block;
+            if (e is DBText || e is MText || e is MLeader || e is Leader) return Kind.Text;
+            return Kind.Line;
         }
 
         // Weight: a line = 1; long text, blocks with many strokes, tables... take longer.
@@ -185,120 +178,123 @@ namespace AcadMcp.SwarmRebuild
             return n;
         }
 
-        // "Split the work": in each phase the total weight is shared evenly between the cursors; a large layer is cut
-        // by area (sorted by X) so that each cursor works on one area.
-        public static void Assign(List<Item> items, Plan plan, Point3d[] starts, double seconds)
+        /// <summary>Who does what, and how fast, so that the drawing is done after about 'seconds'.</summary>
+        public static void Assign(Plan plan, int agents, double seconds)
         {
-            int n = starts.Length;
-            plan.AgentCount = n;
-            plan.Total = items.Count;
-            plan.Queues = new List<Item>[n][];
-            for (int a = 0; a < n; a++)
-            {
-                plan.Queues[a] = new List<Item>[Plan.PhaseCount];
-                for (int p = 0; p < Plan.PhaseCount; p++) plan.Queues[a][p] = new List<Item>();
-            }
-
-            var pos = (Point3d[])starts.Clone();
-            double load = 0; // load of the busiest cursor, summed over the phases
-
-            for (int p = 0; p < Plan.PhaseCount; p++)
-            {
-                List<Item> phaseItems = items.Where(i => i.Phase == p).ToList();
-                plan.PhaseCounts[p] = phaseItems.Count;
-                if (phaseItems.Count == 0) continue;
-
-                double target = phaseItems.Sum(i => i.Weight) / n;
-                var buckets = new List<Item>[n];
-                var bw = new double[n];
-                for (int a = 0; a < n; a++) buckets[a] = new List<Item>();
-
-                var groups = phaseItems
-                    .GroupBy(i => i.Layer, StringComparer.OrdinalIgnoreCase)
-                    .OrderByDescending(g => g.Sum(i => i.Weight));
-
-                foreach (var g in groups)
-                {
-                    List<Item> rest = g.OrderBy(i => i.Start.X).ThenBy(i => i.Start.Y).ToList();
-                    int k = 0;
-                    while (k < rest.Count)
-                    {
-                        int best = 0;
-                        for (int a = 1; a < n; a++)
-                            if (bw[a] < bw[best]) best = a;
-                        // a run of neighbours (same area) until the share is full
-                        do
-                        {
-                            buckets[best].Add(rest[k]);
-                            bw[best] += rest[k].Weight;
-                            k++;
-                        }
-                        while (k < rest.Count && bw[best] + rest[k].Weight <= target + 1e-9);
-                    }
-                }
-
-                double maxLoad = 0;
-                for (int a = 0; a < n; a++)
-                {
-                    List<Item> ordered = NearestOrder(buckets[a], pos[a]);
-                    plan.Queues[a][p] = ordered;
-                    if (ordered.Count > 0) pos[a] = ordered[ordered.Count - 1].End;
-                    maxLoad = Math.Max(maxLoad, bw[a]);
-                }
-                load += maxLoad;
-            }
-
-            // Seconds per unit of weight so that the run takes about 'seconds' (at most 1.5 s for a line)
-            plan.Unit = Math.Max(1e-4, Math.Min(1.5, seconds / Math.Max(1.0, load)));
+            List<Work> works = plan.Works;
+            plan.Crew = Crew.Build(works, agents);
+            double length = Math.Max(1e-6, Crew.Duration(works, plan.Crew));
+            plan.Unit = Math.Max(1e-4, Math.Min(Slowest, seconds / length));
+            plan.Expected = length * plan.Unit;
         }
 
-        // Copies the text and dimension styles first (replacing those of the same name in the target) so that texts and
-        // dimensions look like the original, even when the target already has a style of that name (e.g. "Standard").
-        public static void SyncStyles(Database src, Database dest)
+        // ------------------------------------------------------------------ styles and layers of the source
+
+        /// <summary>
+        /// An empty target takes over what makes the source look as it does: its text and dimension styles, its layers
+        /// (the open drawing's own of the same name are replaced), the drawing variables that change how objects look and
+        /// the drawing properties (title blocks read them). Returns the blocks it has already with another look.
+        /// </summary>
+        public static Dictionary<string, object> TakeOver(Database src, Database dest)
         {
-            CopyTable(src, src.TextStyleTableId, dest.TextStyleTableId);
-            CopyTable(src, src.DimStyleTableId, dest.DimStyleTableId);
+            var other = new Dictionary<string, object>();
+            Differing(src, dest, d => d.BlockTableId, "blocks", other, BlockLook);
+            dest.Ltscale = src.Ltscale;
+            dest.Insunits = src.Insunits;
+            dest.Measurement = src.Measurement;
+            dest.Pdmode = src.Pdmode;
+            dest.Pdsize = src.Pdsize;
+            dest.Psltscale = src.Psltscale;
+            dest.SummaryInfo = src.SummaryInfo;
+            ObjectContextCollection scales = dest.ObjectContextManager.GetContextCollection("ACDB_ANNOTATIONSCALES");
+            AnnotationScale now = src.Cannoscale;
+            if (!scales.HasContext(now.Name)) scales.AddContext(new AnnotationScale { Name = now.Name, PaperUnits = now.PaperUnits, DrawingUnits = now.DrawingUnits });
+            dest.Cannoscale = (AnnotationScale)scales.GetContext(now.Name);
+            CopyTable(src, src.LayerTableId, dest.LayerTableId, DuplicateRecordCloning.Replace);
+            CopyTable(src, src.TextStyleTableId, dest.TextStyleTableId, DuplicateRecordCloning.Replace);
+            CopyTable(src, src.DimStyleTableId, dest.DimStyleTableId, DuplicateRecordCloning.Replace);
+            return other;
         }
 
-        static void CopyTable(Database src, ObjectId srcTable, ObjectId destTable)
+        static string BlockLook(SymbolTableRecord r, Transaction tr)
+        {
+            var b = (BlockTableRecord)r;
+            if (b.IsLayout || b.IsAnonymous) return null;
+            int n = 0;
+            var x = new Extents3d();
+            foreach (ObjectId id in b)
+            {
+                n++;
+                try { x.AddExtents(((Entity)tr.GetObject(id, OpenMode.ForRead)).GeometricExtents); } catch { }
+            }
+            return n + "|" + Math.Round(x.MinPoint.X) + "|" + Math.Round(x.MinPoint.Y) + "|" + Math.Round(x.MaxPoint.X) + "|" + Math.Round(x.MaxPoint.Y);
+        }
+
+        /// <summary>
+        /// A target with a drawing in it keeps its own styles, layers and variables: only names it does not have come
+        /// over. Returns the names both have with another look (the objects that use them follow the open drawing).
+        /// </summary>
+        public static Dictionary<string, object> Join(Database src, Database dest)
+        {
+            var other = new Dictionary<string, object>();
+            Differing(src, dest, d => d.TextStyleTableId, "text_styles", other, (r, tr) =>
+            {
+                var t = (TextStyleTableRecord)r;
+                return t.FileName + "|" + t.BigFontFileName + "|" + t.Font.TypeFace + "|" + Math.Round(t.XScale, 3) + "|" + Math.Round(t.ObliquingAngle, 3);
+            });
+            Differing(src, dest, d => d.DimStyleTableId, "dimension_styles", other, (r, tr) =>
+            {
+                var s = (DimStyleTableRecord)r;
+                return string.Join("|", new[] { s.Dimscale, s.Dimtxt, s.Dimasz, s.Dimexe, s.Dimexo, s.Dimgap, s.Dimlfac, s.Dimtad, s.Dimdec }.Select(v => Math.Round(v, 3)));
+            });
+            Differing(src, dest, d => d.LayerTableId, "layers", other, (r, tr) => ((LayerTableRecord)r).Color.ToString() + (((LayerTableRecord)r).IsOff || ((LayerTableRecord)r).IsFrozen));
+            Differing(src, dest, d => d.BlockTableId, "blocks", other, BlockLook);
+            CopyTable(src, src.TextStyleTableId, dest.TextStyleTableId, DuplicateRecordCloning.Ignore);
+            CopyTable(src, src.DimStyleTableId, dest.DimStyleTableId, DuplicateRecordCloning.Ignore);
+            return other;
+        }
+
+        static void Differing(Database src, Database dest, Func<Database, ObjectId> table, string key, Dictionary<string, object> into,
+                              Func<SymbolTableRecord, Transaction, string> look)
+        {
+            Dictionary<string, string> a = Looks(src, table(src), look), b = Looks(dest, table(dest), look);
+            string v;
+            List<object> names = a.Where(p => b.TryGetValue(p.Key, out v) && v != p.Value).Select(p => (object)p.Key).ToList();
+            if (names.Count > 0) into[key] = names;
+        }
+
+        static Dictionary<string, string> Looks(Database db, ObjectId tableId, Func<SymbolTableRecord, Transaction, string> look)
+        {
+            var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            using (Transaction tr = db.TransactionManager.StartOpenCloseTransaction())
+            {
+                foreach (ObjectId id in (SymbolTable)tr.GetObject(tableId, OpenMode.ForRead))
+                {
+                    var r = (SymbolTableRecord)tr.GetObject(id, OpenMode.ForRead);
+                    string s;
+                    try { s = look(r, tr); } catch { continue; }
+                    if (s != null && !string.IsNullOrEmpty(r.Name)) d[r.Name] = s;
+                }
+                tr.Commit();
+            }
+            return d;
+        }
+
+        static void CopyTable(Database src, ObjectId srcTable, ObjectId destTable, DuplicateRecordCloning how)
         {
             var ids = new ObjectIdCollection();
             using (Transaction tr = src.TransactionManager.StartTransaction())
             {
-                var table = (SymbolTable)tr.GetObject(srcTable, OpenMode.ForRead);
-                foreach (ObjectId id in table) ids.Add(id);
+                foreach (ObjectId id in (SymbolTable)tr.GetObject(srcTable, OpenMode.ForRead))
+                {
+                    var r = (SymbolTableRecord)tr.GetObject(id, OpenMode.ForRead);
+                    var l = r as LayerTableRecord;
+                    if (r.IsDependent || (l != null && l.Name == "0" && l.IsFrozen)) continue;   // of an xref; the current layer cannot be frozen
+                    ids.Add(id);
+                }
                 tr.Commit();
             }
-            if (ids.Count > 0)
-                src.WblockCloneObjects(ids, destTable, new IdMapping(), DuplicateRecordCloning.Replace, false);
-        }
-
-        // Like a person: always the nearest object next
-        static List<Item> NearestOrder(List<Item> src, Point3d from)
-        {
-            if (src.Count > NearestLimit)
-                return src.OrderBy(i => i.Start.X).ThenBy(i => i.Start.Y).ToList();
-
-            var rest = new List<Item>(src);
-            var result = new List<Item>(src.Count);
-            Point3d cur = from;
-            while (rest.Count > 0)
-            {
-                int bi = 0;
-                double bd = double.MaxValue;
-                for (int i = 0; i < rest.Count; i++)
-                {
-                    double dx = rest[i].Start.X - cur.X, dy = rest[i].Start.Y - cur.Y;
-                    double d = dx * dx + dy * dy;
-                    if (d < bd) { bd = d; bi = i; }
-                }
-                Item it = rest[bi];
-                result.Add(it);
-                cur = it.End;
-                rest[bi] = rest[rest.Count - 1];
-                rest.RemoveAt(rest.Count - 1);
-            }
-            return result;
+            if (ids.Count > 0) src.WblockCloneObjects(ids, destTable, new IdMapping(), how, false);
         }
 
         static bool IsShown(Transaction tr, Entity ent, Dictionary<ObjectId, bool> cache)
@@ -312,27 +308,6 @@ namespace AcadMcp.SwarmRebuild
                 cache[ent.LayerId] = shown;
             }
             return shown;
-        }
-
-        static int PhaseOf(string layer)
-        {
-            string u = Fold(layer);
-            foreach (string k in FirstKeys) if (u.Contains(k)) return 0;
-            foreach (string k in LastKeys) if (u.Contains(k)) return 2;
-            return 1;
-        }
-
-        // "Kích thước_01" -> "KICHTHUOC01"
-        static string Fold(string s)
-        {
-            string d = (s ?? "").Replace('đ', 'd').Replace('Đ', 'D').Normalize(NormalizationForm.FormD);
-            var sb = new StringBuilder(d.Length);
-            foreach (char c in d)
-            {
-                if (CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.NonSpacingMark) continue;
-                if (char.IsLetterOrDigit(c)) sb.Append(char.ToUpperInvariant(c));
-            }
-            return sb.ToString();
         }
     }
 }

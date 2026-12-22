@@ -24,7 +24,7 @@
       "registryType": "mcpb",
       "identifier": "https://github.com/2ez4gcx/srautocad-mcp/releases/download/v1.10.0/srautocad-mcp-1.10.0.mcpb",
       "version": "1.10.0",
-      "fileSha256": "1f0d2d3ff2ac65446545a2531879a421054a46dc53ea3b7427a8fc95c486c1d3",
+      "fileSha256": "6e2c58c84feea37df60a5af417f5387d0cb5f3022e5b038d5f7219c34e9d1a2d",
       "transport": {
         "type": "stdio"
       },

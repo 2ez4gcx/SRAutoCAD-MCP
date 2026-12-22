@@ -7,8 +7,9 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node scripts/unit-test.mjs",
-    "release": "node scripts/build.mjs && node scripts/unit-test.mjs"
+    "test": "node scripts/unit-test.mjs && node scripts/swarm-test.mjs",
+    "test:swarm": "node scripts/swarm-test.mjs",
+    "release": "node scripts/build.mjs && npm test"
   },
   "devDependencies": {
     "@anthropic-ai/mcpb": "2.1.2",

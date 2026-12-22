@@ -1,8 +1,6 @@
 // SwarmRebuild - the strokes of one object (lines, arcs, text, exploded blocks/dimensions, hatch boundaries).
 using System;
 using System.Collections.Generic;
-using System.Globalization;
-using System.Text;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
 
@@ -69,7 +67,7 @@ namespace AcadMcp.SwarmRebuild
     }
 
     // Kieu chu cua ban ve nguon -> kieu chu cung ten trong ban ve dich
-    // (SyncStyles da chep cac kieu chu sang truoc).
+    // (Planner.TakeOver / Join da chep cac kieu chu sang truoc).
     internal sealed class StyleMap
     {
         readonly Dictionary<string, ObjectId> _dest = new Dictionary<string, ObjectId>(StringComparer.OrdinalIgnoreCase);
@@ -570,24 +568,6 @@ namespace AcadMcp.SwarmRebuild
         {
             double dx = a.X - b.X, dy = a.Y - b.Y;
             return dx * dx + dy * dy;
-        }
-    }
-
-    internal static class Txt
-    {
-        // Nhan tren con tro dung font txt.shx, khong co dau tieng Viet: bo dau cho de doc.
-        // "Kích thước" -> "Kich thuoc"
-        public static string Ascii(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return "";
-            string d = s.Replace('đ', 'd').Replace('Đ', 'D').Normalize(NormalizationForm.FormD);
-            var sb = new StringBuilder(d.Length);
-            foreach (char ch in d)
-            {
-                if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark) continue;
-                sb.Append(ch < 128 ? ch : '?');
-            }
-            return sb.ToString();
         }
     }
 }
